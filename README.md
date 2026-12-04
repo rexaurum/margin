@@ -29,9 +29,19 @@ Claude.ai and ChatGPT can only reach an MCP server on the public internet over *
 | Option | Steps | Cost |
 | --- | --- | --- |
 | **Any VPS + Docker + Caddy** | `docker compose up -d`, then point a domain at the VPS and put [Caddy](https://caddyserver.com) in front of it (`margin.example.com { reverse_proxy localhost:8787 }`). Caddy gets the certificate for you. | Your VPS |
-| **Fly.io** | Edit `app` in `fly.toml`, then run `fly launch --copy-config --no-deploy`, `fly volumes create margin_data --size 1` and `fly deploy`. | Fly's pricing |
+| **Fly.io** (set up) | See *Deploy to Fly.io* below. Every push to `main` deploys automatically. | Free plan: one 256 MB machine and a 1 GB volume fit in the $5 monthly allowance |
 | **Home computer + Cloudflare Tunnel** | Run `npm start`, then run `cloudflared tunnel --url http://localhost:8787` (use a named tunnel for a stable address). | Free tunnel; the computer must stay on |
 | **Home computer + Tailscale Funnel** | `tailscale funnel 8787` | Free tier; the computer must stay on |
+
+### Deploy to Fly.io
+
+1. Create a Fly.io account at https://fly.io and choose the **Free** plan.
+2. In the Fly dashboard, create an **organization token** (Tokens → Create token, for your personal organization). Copy it.
+3. On GitHub, open `rexaurum/margin` → **Settings → Secrets and variables → Actions → New repository secret**. Name it `FLY_API_TOKEN` and paste the token.
+4. Open **Actions → Deploy to Fly.io → Run workflow**. The first run creates the app `margin-rexaurum` and its volume in Sydney, then deploys it. Later pushes to `main` deploy on their own.
+5. Open https://margin-rexaurum.fly.dev straight away and create your account under **Settings → Sync**. The first account becomes the owner, and sign-ups close after that.
+
+If the name `margin-rexaurum` is taken, change `app` and `MARGIN_PUBLIC_URL` in `fly.toml`.
 
 Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates use the right address.
 
@@ -104,7 +114,7 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Dictation (browser Web Speech) with pause/resume, denied-permission handling, disclosure of where audio goes | Implemented; depends on browser support (Chrome, Edge, Safari) |
 | Text-file capture (.txt, .md, .eml, .csv, .html) | Implemented. Photos and PDFs are refused honestly. |
 | Reminders | Delivered in-app while Margin is open and de-duplicated per device. **Background push is not done yet.** |
-| Docker / Fly config | Written, not built in this environment |
+| Docker / Fly config | Clean build and production run verified; the Docker image itself is built by Fly on the first deploy |
 
 **Planned (build order 2–3):** three-day/week/month calendar and drag scheduling; board and table layouts with saved per-view preferences; saved filters and the filter builder; extraction rules; attachments and object storage; Web Push reminders; Google/Outlook calendar sync and ICS; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, templates, workload and reports, Project Health; automations with approvals; OCR and PDF extraction through a self-hosted service (for example Tesseract); OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.
 
