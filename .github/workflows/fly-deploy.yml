@@ -1,0 +1,58 @@
+# Deploys Margin to Fly.io on every push to main (and on demand from the Actions tab).
+# Needs one repository secret: FLY_API_TOKEN (a Fly.io organization token).
+name: Deploy to Fly.io
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Check the Fly token is set
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error::Add a repository secret named FLY_API_TOKEN (see README → Deploy to Fly.io)."
+            exit 1
+          fi
+
+      # First run only: create the app and its 1 GB volume in Sydney.
+      - name: Create app and volume if missing
+        run: |
+          APP=$(grep -E '^app *=' fly.toml | sed -E 's/.*"(.*)".*/\1/')
+          if ! flyctl status --app "$APP" >/dev/null 2>&1; then
+            echo "Creating app $APP"
+            flyctl apps create "$APP"
+          fi
+          if ! flyctl volumes list --app "$APP" --json | grep -q '"margin_data"'; then
+            echo "Creating volume margin_data"
+            flyctl volumes create margin_data --app "$APP" --region syd --size 1 --yes
+          fi
+
+      - name: Deploy
+        run: flyctl deploy --remote-only --ha=false
