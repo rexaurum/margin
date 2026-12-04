@@ -1,0 +1,19 @@
+# fly launch --copy-config --no-deploy && fly volumes create margin_data --size 1 && fly deploy
+app = "margin-CHANGE-ME"
+primary_region = "syd"
+
+[build]
+
+[env]
+  PORT = "8787"
+  MARGIN_DATA_DIR = "/data"
+
+[mounts]
+  source = "margin_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "off"
+  min_machines_running = 1

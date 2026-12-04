@@ -1,0 +1,72 @@
+import json, urllib.request
+from playwright.sync_api import sync_playwright
+URL='http://localhost:8787'; out='/home/claude/shots/'
+errors=[]
+with sync_playwright() as p:
+    b = p.chromium.launch(args=['--no-sandbox'])
+    ctx = b.new_context(viewport={'width': 1280, 'height': 820}, timezone_id='Australia/Sydney', locale='en-AU')
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errors.append(str(e)))
+    pg.on('console', lambda m: m.type=='error' and errors.append(m.text))
+    pg.goto(URL); pg.wait_for_selector('text=Clear for today.')
+    # keyboard-only capture
+    pg.keyboard.press('q')
+    pg.keyboard.type('Send invoice every Friday at 9am #Clients @finance p1')
+    pg.wait_for_timeout(200)
+    pg.screenshot(path=out+'d1-quickadd.png')
+    pg.keyboard.press('Enter')
+    pg.keyboard.press('q')
+    pg.keyboard.type('Block 45 min tomorrow at 2pm to edit the video, deadline Friday')
+    pg.wait_for_timeout(150)
+    pg.screenshot(path=out+'d2-quickadd2.png')
+    pg.keyboard.press('Enter')
+    pg.wait_for_timeout(300)
+    titles = pg.locator('.task .title').all_inner_texts(); print('today:', titles)
+    # open in side panel via keyboard
+    pg.locator('.task .body').first.focus(); pg.keyboard.press('Enter')
+    pg.wait_for_selector('.detail .detail-inner')
+    pg.screenshot(path=out+'d3-panel.png')
+    # complete via keyboard, then undo
+    pg.locator('.task .check').first.focus(); pg.keyboard.press('Enter'); pg.wait_for_timeout(200)
+    print('after complete, next:', pg.locator('.task .title').all_inner_texts())
+    # --- account + sync ---
+    pg.goto(URL+'/settings')
+    pg.get_by_label('Email').fill('rupfiel@example.com')
+    pg.get_by_label('Password').fill('a long test password')
+    pg.get_by_role('button', name='Create account').last.click()
+    pg.wait_for_selector('text=Signed in as')
+    pg.wait_for_timeout(1500)
+    pg.screenshot(path=out+'d4-settings.png', full_page=True)
+    pg.get_by_role('button', name='Create connection').click()
+    pg.wait_for_selector('.code')
+    mcp = pg.get_by_test_id('mcp-url').inner_text(); print('mcp url:', mcp[:40]+'…', len(mcp))
+    pg.screenshot(path=out+'d5-mcp.png')
+    # MCP call from "Claude": add a task
+    def rpc(method, params, i):
+        req = urllib.request.Request(mcp.replace('https://','http://'), data=json.dumps({'jsonrpc':'2.0','id':i,'method':method,'params':params}).encode(), headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
+        return json.loads(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req).read())
+    rpc('initialize', {'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'t','version':'1'}}, 1)
+    r = rpc('tools/call', {'name':'add_task','arguments':{'text':'Book the venue today p2 #Clients'}}, 2)
+    print('mcp add_task:', r['result']['content'][0]['text'])
+    r = rpc('tools/call', {'name':'list_tasks','arguments':{'view':'today'}}, 3)
+    print('mcp today:\n' + r['result']['content'][0]['text'])
+    # second device sees everything
+    ctx2 = b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='Australia/Sydney', locale='en-AU', is_mobile=True, has_touch=True)
+    p2 = ctx2.new_page(); p2.goto(URL+'/settings')
+    p2.get_by_label('Email').fill('rupfiel@example.com'); p2.get_by_label('Password').fill('a long test password')
+    p2.get_by_role('button', name='Sign in').last.click()
+    p2.wait_for_selector('text=Signed in as'); p2.wait_for_timeout(1500)
+    p2.goto(URL+'/'); p2.wait_for_selector('.task')
+    print('phone today:', p2.locator('.task .title').all_inner_texts())
+    # offline edit on phone, reconnect
+    ctx2.set_offline(True)
+    p2.locator('.add-inline input').first.fill('Offline idea')
+    p2.keyboard.press('Enter'); p2.wait_for_timeout(300)
+    p2.screenshot(path=out+'d6-phone-offline.png')
+    ctx2.set_offline(False)
+    p2.evaluate("window.dispatchEvent(new Event('online'))"); p2.wait_for_timeout(2000)
+    pg.goto(URL+'/'); pg.wait_for_timeout(2000)
+    print('desktop after phone reconnect:', pg.locator('.task .title').all_inner_texts())
+    pg.screenshot(path=out+'d7-desktop-synced.png')
+    b.close()
+print('ERRORS:', errors)

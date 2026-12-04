@@ -1,0 +1,115 @@
+# Margin
+
+Margin is a free, self-hosted notes and tasks app. You can write a thought down, keep it as a note, and turn only the actionable lines into tasks. Each task stays linked to the line it came from, so ticking one ticks the other.
+
+- **Web app (PWA):** installs on phones, tablets and desktops, and works offline after the first load.
+- **Sync server:** Node and SQLite in a single small process that you host.
+- **MCP endpoint:** lets Claude or ChatGPT search, read, add and update your tasks and notes, with the same rules as the app.
+
+There are no plans, trials, credits, ads or paid feature flags. The only cost is whatever you pay to host it.
+
+---
+
+## Quick start (local)
+
+```bash
+npm install
+npm run build          # builds web/dist and server/dist
+npm start              # http://localhost:8787
+```
+
+To develop with hot reload, run `npm run dev`. The web app runs on :5173 and passes `/api` and `/mcp` through to :8787.
+
+Open the app and start writing. Without an account, everything is stored in this browser's IndexedDB. Go to **Settings → Sync across devices** to create the first account, which becomes the owner. The device then uploads what it already holds and keeps the same IDs, so links survive.
+
+## Put it online (needed for phones and for Claude/ChatGPT)
+
+Claude.ai and ChatGPT can only reach an MCP server on the public internet over **https**. Choose one of these:
+
+| Option | Steps | Cost |
+| --- | --- | --- |
+| **Any VPS + Docker + Caddy** | `docker compose up -d`, then point a domain at the VPS and put [Caddy](https://caddyserver.com) in front of it (`margin.example.com { reverse_proxy localhost:8787 }`). Caddy gets the certificate for you. | Your VPS |
+| **Fly.io** | Edit `app` in `fly.toml`, then run `fly launch --copy-config --no-deploy`, `fly volumes create margin_data --size 1` and `fly deploy`. | Fly's pricing |
+| **Home computer + Cloudflare Tunnel** | Run `npm start`, then run `cloudflared tunnel --url http://localhost:8787` (use a named tunnel for a stable address). | Free tunnel; the computer must stay on |
+| **Home computer + Tailscale Funnel** | `tailscale funnel 8787` | Free tier; the computer must stay on |
+
+Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates use the right address.
+
+### Environment
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | 8787 | HTTP port |
+| `MARGIN_DATA_DIR` | `./data` | SQLite database, backups, `last-backup.txt` |
+| `MARGIN_PUBLIC_URL` | (request host) | Public base URL used in generated MCP addresses |
+| `MARGIN_ALLOW_SIGNUP` | `0` | Set to `1` to let more people create accounts. Each account is a separate private space. |
+| `MARGIN_BACKUP_HOURS` | 24 | Online SQLite backup interval. The last 14 are kept in `data/backups/`. Set to `0` to disable. |
+
+**Resources:** about 60 MB of RAM when idle. Storage is the database plus 14 backups. A personal workload is easily under 100 MB.
+
+## Connect Claude or ChatGPT (MCP)
+
+1. In Margin, open **Settings → Connect Claude or ChatGPT → Create connection**, then copy the address (`https://…/mcp/mgn_m_…`).
+2. Add it to your assistant:
+   - **Claude** (web, desktop, mobile): Settings → Connectors → *Add custom connector* → paste the address.
+   - **ChatGPT**: Settings → Apps & Connectors → Advanced → Developer mode → *Create*. Paste the address and choose "No authentication", because the secret is part of the address.
+   - **Claude Code**: `claude mcp add --transport http margin https://…/mcp/mgn_m_…`
+3. Ask something like "What's on my Margin today?" or "Turn the action lines in my *Meeting minutes* note into tasks."
+
+**Tools:** `search`, `fetch`, `list_tasks`, `add_task` (accepts natural language), `update_task`, `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects`, `create_project`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
+
+Treat a connection address like a password, and revoke it in Settings if it leaks. Revoked tokens stop working immediately. Full OAuth for connectors is planned.
+
+## Architecture
+
+```
+shared/   domain model, quick-add parser, recurrence, ops (idempotent mutations), note merge, views
+server/   Express + better-sqlite3: auth, /api/sync push/pull, revisions, FTS5 search, /mcp, static web
+web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
+```
+
+- **One mutation pipeline.** Every change is an `Op` (`put`, `complete`, `convert`, `patchNote`, …) with a unique `opId`. `applyOp` is pure and deterministic, and runs on the device right away and again on the server. The server records applied `opId`s, so retries never duplicate anything. Completing a recurring task writes a record with the ID `taskId@occurrence`, which means even a *new* op for the same occurrence is a no-op.
+- **Linked tasks.** A converted line gets the task ID `tb_<blockId>`, so reopening the preview or retrying can't make a second task. Completing a task ticks the line, and ticking the line completes the task. If the line is deleted, the task keeps a source excerpt.
+- **Notes sync per block.** Each edited block carries its previous text. If two devices change the same block, both versions are kept and the app asks which one to use. Every server version of a note is stored, so you can restore it from *Version history*.
+- **Time.** Tasks store a local date, a wall-clock time and an IANA zone. A 9am Sydney task stays at 9am across daylight-saving changes. A relative reminder moves with its task. An absolute reminder stays at its instant.
+- **Offline.** A service worker caches the app. Data lives in IndexedDB, and changes queue in a durable outbox until the server acknowledges them. Revoking access is authoritative: a 401 stops sync, and local data stays on the device.
+
+## Tests
+
+```bash
+npm test                     # 21 unit/integration tests (domain, sync, merge, MCP over HTTP)
+npm run typecheck
+python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
+python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offline reconnect (fresh data dir)
+```
+
+---
+
+## Handover: status
+
+**Implemented** means it is a real, persisted workflow. **Tested** means it is covered by the automated tests or the browser walkthroughs above.
+
+| Area | Status |
+| --- | --- |
+| Inbox, Today (overdue group, done-today, *Clear for today.*), Upcoming agenda + unscheduled tray with drag-free *Schedule* | Implemented, tested (browser) |
+| Quick Add: dates, times, durations, deadlines, recurrence (fixed and after completion), #project, @label, p1–p4, self-corrections, locale day/month order, removable chips that turn a phrase back into plain text, multi-line capture with per-item accept | Implemented, tested (unit + browser) |
+| Notes: autosave, headings/checklists/bullets/quote/code, Markdown shortcuts, paste, tags, pins, notebooks (project collections), Markdown import/export, Trash, version history (synced accounts) | Implemented; editor tested in browser |
+| Linked conversion: select lines → review → create; source jump with highlight; two-way checkbox; idempotent re-conversion; unlink; deleted-source excerpt | Implemented, tested (unit + 360px browser) |
+| Task detail: schedule/time/duration/deadline as separate fields, priority, project, labels, repeat, relative and absolute reminders with exact preview, estimate vs actual, timer that survives a reload, subtasks, duplicate, Trash/undo | Implemented; partly tested |
+| Recurrence: fixed vs completion-relative, missed occurrences skipped, undo, completion history, DST-safe | Implemented, tested (unit) |
+| Search (in-app, plus server FTS5 for MCP) | Implemented, tested |
+| Accounts, sync, offline outbox, local→account upload keeping IDs, second device, offline edit + reconnect | Implemented, tested (browser + server) |
+| MCP server (Claude, ChatGPT, Claude Code) | Implemented, tested over HTTP with the official SDK client. Needs a public https URL, which depends on your hosting. |
+| Export JSON / CSV / Markdown; restore with preview and collision choice; server daily backups | Implemented; restore not yet automated-tested |
+| Dictation (browser Web Speech) with pause/resume, denied-permission handling, disclosure of where audio goes | Implemented; depends on browser support (Chrome, Edge, Safari) |
+| Text-file capture (.txt, .md, .eml, .csv, .html) | Implemented. Photos and PDFs are refused honestly. |
+| Reminders | Delivered in-app while Margin is open and de-duplicated per device. **Background push is not done yet.** |
+| Docker / Fly config | Written, not built in this environment |
+
+**Planned (build order 2–3):** three-day/week/month calendar and drag scheduling; board and table layouts with saved per-view preferences; saved filters and the filter builder; extraction rules; attachments and object storage; Web Push reminders; Google/Outlook calendar sync and ICS; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, templates, workload and reports, Project Health; automations with approvals; OCR and PDF extraction through a self-hosted service (for example Tesseract); OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.
+
+**Assumptions:**
+- SQLite is used instead of PostgreSQL so one person can host Margin with one file to back up. The data access layer is small, so a PostgreSQL adapter is a contained change.
+- Each account is a separate private space until team workspaces arrive.
+- "next Friday" said early in the week means Friday of the following week. The chip shows the exact date so you can check it.
+- "by <date>" is read as a deadline, not a scheduled date.

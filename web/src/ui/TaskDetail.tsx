@@ -1,0 +1,238 @@
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  addDays, describeRecurrence, formatDay, instantToLocal, localToInstant, newOp, parseQuickAdd, reminderInstant, uid,
+  type Priority, type Project, type Reminder, type Task,
+} from '@margin/shared';
+import { actions, dispatch, getTask, mem, settings, useVersion } from '../data/store';
+import { I } from './icons';
+import { Check, TaskList, todayLocal } from './tasks';
+
+export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () => void; projects: Project[] }) {
+  useVersion();
+  const task = getTask(id);
+  const nav = useNavigate();
+  const [title, setTitle] = useState(task?.title ?? '');
+  const [desc, setDesc] = useState(task?.description ?? '');
+  useEffect(() => { setTitle(task?.title ?? ''); setDesc(task?.description ?? ''); }, [id, task?.title, task?.description]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && !(e.target as HTMLElement).closest('input,textarea,select') && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+
+  if (!task) return <div className="detail-inner"><p className="muted">This task isn’t available on this device.</p><button className="btn" onClick={onClose}>Close</button></div>;
+  const today = todayLocal();
+  const set = (fields: Partial<Task>, label?: string) => actions.updateTask(task.id, fields, label);
+  const subtasks = [...mem.tasks.values()].filter((t) => t.parentId === task.id && !t.deletedAt);
+  const pmap = new Map(projects.map((p) => [p.id, p]));
+  const tz = task.tz || settings.tz;
+
+  return (
+    <div className="detail-inner">
+      <div className="detail-head">
+        <button className="icon-btn" onClick={onClose} aria-label="Close task"><I.back /></button>
+        <span className="muted small">{task.projectId ? pmap.get(task.projectId)?.name : 'Inbox'}</span>
+        <span style={{ flex: 1 }} />
+        <button className="icon-btn" onClick={() => { const nid = actions.createTask({ ...strip(task), title: task.title + ' (copy)', source: null, completedAt: null }); nav(`?task=${nid}`, { replace: true }); }} aria-label="Duplicate" title="Duplicate">⧉</button>
+        <button className="icon-btn" onClick={() => { actions.remove('task', task.id, task.title); onClose(); }} aria-label="Move to Trash" title="Move to Trash"><I.trash /></button>
+      </div>
+
+      <div className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', gap: 10 }}>
+        <div style={{ paddingTop: 9 }}><Check task={task} onToggle={() => (task.completedAt ? actions.reopen(task.id) : actions.complete(task.id))} /></div>
+        <textarea className="detail-title" rows={1} value={title} aria-label="Task title" ref={(el) => { if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; } }}
+          onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== task.title && title.trim() && set({ title: title.trim() })}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }} />
+      </div>
+      <textarea className="detail-desc" placeholder="Description" value={desc} aria-label="Description" rows={2}
+        onChange={(e) => setDesc(e.target.value)} onBlur={() => desc !== (task.description ?? '') && set({ description: desc })} />
+
+      {task.source && <SourceCard task={task} />}
+
+      <div className="quick-dates" role="group" aria-label="Reschedule">
+        {[['Today', today], ['Tomorrow', addDays(today, 1)], ['Next week', addDays(today, ((8 - new Date(today).getUTCDay()) % 7) || 7)], ['No date', null]].map(([l, d]) => (
+          <button key={l as string} className="btn" onClick={() => set({ date: d as string | null, ...(d ? {} : { time: null }) }, `Moved to ${l}`)}>{l}</button>
+        ))}
+      </div>
+
+      <div className="field">
+        <label htmlFor="f-date">Scheduled</label>
+        <div className="inline">
+          <input id="f-date" type="date" value={task.date ?? ''} onChange={(e) => set({ date: e.target.value || null })} />
+          <input type="time" aria-label="Start time" value={task.time ?? ''} onChange={(e) => set({ time: e.target.value || null, tz: task.tz || settings.tz })} />
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="f-dur">Duration</label>
+        <select id="f-dur" value={task.durationMin ?? ''} onChange={(e) => set({ durationMin: e.target.value ? Number(e.target.value) : null })}>
+          <option value="">None</option>
+          {[15, 30, 45, 60, 75, 90, 120, 180, 240].map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} h`}</option>)}
+          {task.durationMin && ![15, 30, 45, 60, 75, 90, 120, 180, 240].includes(task.durationMin) && <option value={task.durationMin}>{task.durationMin} min</option>}
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="f-dl">Deadline</label>
+        <input id="f-dl" type="date" value={task.deadline ?? ''} onChange={(e) => set({ deadline: e.target.value || null })} />
+      </div>
+      <div className="field">
+        <span className="label" id="f-prio">Priority</span>
+        <div className="prio-seg" role="group" aria-labelledby="f-prio">
+          {([1, 2, 3, 4] as Priority[]).map((p) => (
+            <button key={p} className={`prio p${p}`} aria-pressed={task.priority === p} onClick={() => set({ priority: p })}>P{p}{p === 4 ? ' · none' : ''}</button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="f-proj">Project</label>
+        <select id="f-proj" value={task.projectId ?? ''} onChange={(e) => set({ projectId: e.target.value || null }, 'Moved')}>
+          <option value="">Inbox</option>
+          {projects.filter((p) => !p.deletedAt && !p.archived).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </div>
+      <LabelsField task={task} onSet={set} />
+      <RepeatField task={task} onSet={set} />
+      <RemindersField task={task} tz={tz} onSet={set} />
+      <TimeField task={task} onSet={set} />
+
+      <h3 className="group-title">Subtasks</h3>
+      <TaskList tasks={subtasks.filter((s) => !s.completedAt)} today={today} projects={pmap} showProject={false} />
+      <AddSubtask parent={task} />
+      {subtasks.some((s) => s.completedAt) && <div className="muted small">{subtasks.filter((s) => s.completedAt).length} completed</div>}
+
+      <p className="muted small" style={{ marginTop: 24 }}>Created {new Date(task.createdAt).toLocaleString()}{task.completedAt ? ` · Completed ${new Date(task.completedAt).toLocaleString()}` : ''}</p>
+    </div>
+  );
+}
+const strip = (t: Task) => {
+  const { id: _i, rev: _r, createdAt: _c, updatedAt: _u, ...rest } = t;
+  return rest;
+};
+
+function SourceCard({ task }: { task: Task }) {
+  const s = task.source!;
+  const note = mem.notes.get(s.noteId);
+  const block = note?.blocks.find((b) => b.id === s.blockId);
+  const gone = !note || note.deletedAt || !block;
+  return (
+    <div className="source-card">
+      <div className="small muted">From the note <strong>{note?.title || s.noteTitle || 'Untitled'}</strong>{gone ? ' · the original line was removed' : ''}</div>
+      <blockquote>“{block?.text ?? s.excerpt}”</blockquote>
+      <div className="row">
+        {!gone && <Link className="btn primary" to={`/notes/${s.noteId}?block=${s.blockId}`}><I.link /> Open source line</Link>}
+        <button className="btn ghost" onClick={() => dispatch(newOp('unlink', { taskId: task.id }))}>Unlink</button>
+      </div>
+    </div>
+  );
+}
+
+function LabelsField({ task, onSet }: { task: Task; onSet: (f: Partial<Task>) => void }) {
+  const [v, setV] = useState(task.labels.join(', '));
+  useEffect(() => setV(task.labels.join(', ')), [task.labels]);
+  return (
+    <div className="field">
+      <label htmlFor="f-labels">Labels</label>
+      <input id="f-labels" value={v} placeholder="finance, calls" onChange={(e) => setV(e.target.value)}
+        onBlur={() => onSet({ labels: v.split(',').map((x) => x.trim().replace(/^@/, '')).filter(Boolean) })} />
+    </div>
+  );
+}
+
+function RepeatField({ task, onSet }: { task: Task; onSet: (f: Partial<Task>) => void }) {
+  const [v, setV] = useState('');
+  const [err, setErr] = useState('');
+  const apply = () => {
+    if (!v.trim()) return;
+    const p = parseQuickAdd(v.startsWith('every') || /after/.test(v) ? v : `every ${v}`, { today: task.date || todayLocal(), locale: settings.locale });
+    if (!p.recurrence) { setErr('Try “every Monday”, “every 2 weeks”, “every month on the 1st” or “3 days after I finish”.'); return; }
+    setErr('');
+    onSet({ recurrence: p.recurrence, date: task.date ?? p.date ?? null });
+    setV('');
+  };
+  return (
+    <div className="field" style={{ alignItems: 'start' }}>
+      <label htmlFor="f-rep">Repeat</label>
+      <div>
+        {task.recurrence ? (
+          <div className="row"><span>{describeRecurrence(task.recurrence)}{task.recurrence.mode === 'fixed' ? '' : ' (from completion)'}</span><button className="btn ghost" onClick={() => onSet({ recurrence: null })}>Stop repeating</button></div>
+        ) : (
+          <input id="f-rep" value={v} placeholder="e.g. every weekday" onChange={(e) => setV(e.target.value)} onBlur={apply} onKeyDown={(e) => e.key === 'Enter' && apply()} />
+        )}
+        {err && <div className="small" style={{ color: 'var(--danger)' }}>{err}</div>}
+      </div>
+    </div>
+  );
+}
+
+function RemindersField({ task, tz, onSet }: { task: Task; tz: string; onSet: (f: Partial<Task>) => void }) {
+  const rs = task.reminders || [];
+  const [abs, setAbs] = useState('');
+  const add = (r: Reminder) => onSet({ reminders: [...rs, r] });
+  const show = (r: Reminder) => {
+    const ms = reminderInstant(task, r, tz);
+    if (ms == null) return 'needs a date';
+    const l = instantToLocal(ms, tz);
+    return `${formatDay(l.date, todayLocal())} ${l.time} (${tz})`;
+  };
+  return (
+    <div className="field" style={{ alignItems: 'start' }}>
+      <span className="label">Reminders</span>
+      <div>
+        {rs.map((r) => (
+          <div key={r.id} className="row small" style={{ justifyContent: 'space-between' }}>
+            <span>{r.type === 'relative' ? `${r.minutesBefore ? r.minutesBefore + ' min before' : 'At start'}` : 'At'} → <strong>{show(r)}</strong></span>
+            <button className="icon-btn" aria-label="Remove reminder" onClick={() => onSet({ reminders: rs.filter((x) => x.id !== r.id) })}><I.x /></button>
+          </div>
+        ))}
+        <div className="row" style={{ marginTop: 4 }}>
+          <select aria-label="Add relative reminder" value="" onChange={(e) => e.target.value && add({ id: uid('r_'), type: 'relative', minutesBefore: Number(e.target.value) })} style={{ width: 'auto' }}>
+            <option value="">+ Before start…</option>
+            {[0, 5, 15, 30, 60, 1440].map((m) => <option key={m} value={m}>{m === 0 ? 'At start' : m === 1440 ? '1 day before' : `${m} min before`}</option>)}
+          </select>
+          <input type="datetime-local" aria-label="Add reminder at a fixed time" value={abs} onChange={(e) => setAbs(e.target.value)} style={{ width: 'auto' }} />
+          {abs && <button className="btn" onClick={() => { const [d, t] = abs.split('T'); add({ id: uid('r_'), type: 'absolute', at: new Date(localToInstant(d, t, tz)).toISOString() }); setAbs(''); }}>Add</button>}
+        </div>
+        <div className="muted small" style={{ marginTop: 4 }}>Relative reminders move with the task; fixed ones stay put. Notifications show while Margin is open in a tab or installed app; background push is not yet available, so delivery is unconfirmed.</div>
+      </div>
+    </div>
+  );
+}
+
+function TimeField({ task, onSet }: { task: Task; onSet: (f: Partial<Task>) => void }) {
+  const key = `margin.timer.${task.id}`;
+  const [startedAt, setStartedAt] = useState<number | null>(() => Number(localStorage.getItem(key)) || null);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!startedAt) return;
+    const i = setInterval(() => tick((x) => x + 1), 15000);
+    return () => clearInterval(i);
+  }, [startedAt]);
+  const running = startedAt ? Math.round((Date.now() - startedAt) / 60000) : 0;
+  return (
+    <div className="field">
+      <span className="label">Time</span>
+      <div className="inline" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <label className="small muted" htmlFor="f-est">Est.</label>
+        <input id="f-est" type="number" min={0} style={{ width: 72 }} value={task.estimateMin ?? ''} onChange={(e) => onSet({ estimateMin: e.target.value ? Number(e.target.value) : null })} />
+        <label className="small muted" htmlFor="f-act">Actual</label>
+        <input id="f-act" type="number" min={0} style={{ width: 72 }} value={task.actualMin ?? ''} onChange={(e) => onSet({ actualMin: e.target.value ? Number(e.target.value) : null })} />
+        {startedAt ? (
+          <button className="btn" onClick={() => { onSet({ actualMin: (task.actualMin || 0) + Math.max(1, running) }); localStorage.removeItem(key); setStartedAt(null); }}>Stop · {running}m</button>
+        ) : (
+          <button className="btn" onClick={() => { const n = Date.now(); localStorage.setItem(key, String(n)); setStartedAt(n); }}>Start timer</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AddSubtask({ parent }: { parent: Task }) {
+  const [v, setV] = useState('');
+  return (
+    <div className="add-inline">
+      <I.plus />
+      <input value={v} placeholder="Add subtask" aria-label="Add subtask" onChange={(e) => setV(e.target.value)} onKeyDown={(e) => {
+        if (e.key === 'Enter' && v.trim()) { actions.createTask({ title: v.trim(), parentId: parent.id, projectId: parent.projectId }); setV(''); }
+      }} />
+    </div>
+  );
+}

@@ -1,0 +1,12 @@
+# docker compose up -d   →   http://localhost:8787
+# For phones and for Claude/ChatGPT you need https: see README "Put it online".
+services:
+  margin:
+    build: .
+    restart: unless-stopped
+    ports: ["8787:8787"]
+    volumes: ["./data:/data"]
+    environment:
+      MARGIN_PUBLIC_URL: ${MARGIN_PUBLIC_URL:-}
+      MARGIN_ALLOW_SIGNUP: ${MARGIN_ALLOW_SIGNUP:-0}
+      TZ: ${TZ:-Australia/Sydney}

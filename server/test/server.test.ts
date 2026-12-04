@@ -1,0 +1,94 @@
+import { describe, expect, it, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { openDb } from '../src/db';
+import { createApp } from '../src/app';
+
+const db = openDb(':memory:');
+const app = createApp({ db });
+let token = '';
+const at = (s = '2026-12-04T00:00:00Z') => s;
+
+describe('server', () => {
+  beforeAll(async () => {
+    const r = await request(app).post('/api/auth/signup').send({ email: 'me@example.com', password: 'correct horse battery', tz: 'Australia/Sydney' });
+    expect(r.status).toBe(200);
+    token = r.body.token;
+  });
+
+  it('refuses a second owner and wrong passwords', async () => {
+    expect((await request(app).post('/api/auth/signup').send({ email: 'x@example.com', password: 'another password!' })).status).toBe(403);
+    expect((await request(app).post('/api/auth/login').send({ email: 'me@example.com', password: 'nope nope nope' })).status).toBe(401);
+    expect((await request(app).get('/api/sync/pull')).status).toBe(401);
+  });
+
+  it('applies pushed ops exactly once', async () => {
+    const ops = [
+      { t: 'put', kind: 'task', id: 't_inv', opId: 'o1', at: at(), fields: { title: 'Send invoice', date: '2026-12-04', time: '09:00', tz: 'Australia/Sydney', recurrence: { freq: 'week', interval: 1, byDay: [5], mode: 'fixed', anchor: '2026-12-04', text: 'every Friday' }, priority: 1, labels: ['finance'] } },
+      { t: 'complete', id: 't_inv', occurrence: '2026-12-04', opId: 'o2', at: at('2026-12-03T23:00:00Z') },
+    ];
+    const auth = { Authorization: `Bearer ${token}` };
+    await request(app).post('/api/sync/push').set(auth).send({ ops });
+    const again = await request(app).post('/api/sync/push').set(auth).send({ ops });
+    expect(again.body.results.every((r: any) => r.duplicate)).toBe(true);
+    const pulled = await request(app).get('/api/sync/pull?since=0').set(auth);
+    const tasks = pulled.body.records.filter((r: any) => r.kind === 'task').map((r: any) => r.data);
+    expect(tasks.filter((t: any) => t.completedAt)).toHaveLength(1);
+    expect(tasks.find((t: any) => t.id === 't_inv').date).toBe('2026-12-11');
+  });
+
+  it('merges offline edits to one note from two devices', async () => {
+    const auth = { Authorization: `Bearer ${token}` };
+    const blocks = [{ id: 'a', type: 'p', text: 'one' }, { id: 'b', type: 'p', text: 'two' }];
+    await request(app).post('/api/sync/push').set(auth).send({ ops: [{ t: 'put', kind: 'note', id: 'n_m', opId: 'm1', at: at(), fields: { title: 'Plan', blocks } }] });
+    const base = (await request(app).get('/api/sync/pull?since=0').set(auth)).body.records.find((r: any) => r.data.id === 'n_m').data.rev;
+    // device A edits block a, device B edits block b, both from the same base
+    await request(app).post('/api/sync/push').set(auth).send({ ops: [{ t: 'put', kind: 'note', id: 'n_m', opId: 'm2', at: at(), baseRev: base, fields: { blocks: [{ ...blocks[0], text: 'one (A)' }, blocks[1]] } }] });
+    const r = await request(app).post('/api/sync/push').set(auth).send({ ops: [{ t: 'put', kind: 'note', id: 'n_m', opId: 'm3', at: at(), baseRev: base, fields: { blocks: [blocks[0], { ...blocks[1], text: 'two (B)' }] } }] });
+    expect(r.body.results[0].ok).toBe(true);
+    const note = (await request(app).get('/api/sync/pull?since=0').set(auth)).body.records.find((x: any) => x.data.id === 'n_m').data;
+    expect(note.blocks.map((b: any) => b.text)).toEqual(['one (A)', 'two (B)']);
+    const revs = await request(app).get('/api/notes/n_m/revisions').set(auth);
+    expect(revs.body.revisions.length).toBeGreaterThanOrEqual(3);
+  });
+
+  describe('MCP', () => {
+    let server: Server;
+    let client: Client;
+    beforeAll(async () => {
+      const t = await request(app).post('/api/tokens').set({ Authorization: `Bearer ${token}` }).send({ name: 'Claude' });
+      server = app.listen(0);
+      const port = (server.address() as AddressInfo).port;
+      client = new Client({ name: 'test', version: '1' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp/${t.body.token}`)));
+    });
+    afterAll(() => server?.close());
+
+    it('lists tools and round-trips a note → linked task', async () => {
+      const tools = (await client.listTools()).tools.map((t) => t.name);
+      expect(tools).toEqual(expect.arrayContaining(['search', 'fetch', 'add_task', 'list_tasks', 'convert_note_lines', 'create_note']));
+      const created: any = await client.callTool({ name: 'create_note', arguments: { title: 'Anniversary video', markdown: 'Use the acoustic take for the opening\nAsk Shirlyn to choose the photos by Friday\nExport a portrait cut after the photos are ready' } });
+      const noteId = created.content[0].text.match(/note:(\S+)/)[1];
+      const dry: any = await client.callTool({ name: 'convert_note_lines', arguments: { note_id: noteId, line_texts: ['Shirlyn', 'portrait'] } });
+      expect(dry.content[0].text).toContain('Proposed 2 task(s)');
+      await client.callTool({ name: 'convert_note_lines', arguments: { note_id: noteId, line_texts: ['Shirlyn', 'portrait'], dry_run: false } });
+      const twice: any = await client.callTool({ name: 'convert_note_lines', arguments: { note_id: noteId, line_texts: ['Shirlyn', 'portrait'], dry_run: false } });
+      expect(twice.content[0].text).toContain('Created 0');
+      const s: any = await client.callTool({ name: 'search', arguments: { query: 'portrait' } });
+      const results = JSON.parse(s.content[0].text).results;
+      expect(results.some((r: any) => r.id.startsWith('task:'))).toBe(true);
+      const added: any = await client.callTool({ name: 'add_task', arguments: { text: 'Call Ana tomorrow at 3pm p2' } });
+      expect(added.content[0].text).toMatch(/Call Ana .* p2/);
+    });
+
+    it('rejects requests without a valid assistant token', async () => {
+      const r = await request(app).post('/mcp/nope').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      expect(r.status).toBe(401);
+      const sessionTokenRejected = await request(app).post(`/mcp/${token}`).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      expect(sessionTokenRejected.status).toBe(401);
+    });
+  });
+});

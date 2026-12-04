@@ -1,0 +1,293 @@
+// MCP interface for authorised assistants (Claude, ChatGPT, …). Every tool runs
+// through the same op pipeline and per-user scope as the app itself.
+
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { Request, Response } from 'express';
+import { z } from 'zod';
+import {
+  blocksToMarkdown, describeRecurrence, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
+  todayView, uid, upcomingView, type Note, type Op, type Project, type Task,
+} from '@margin/shared';
+import { allRecords, applyOps, ftsSearch, getRecord, type DB } from './db';
+import { bearer, userForToken, type User } from './auth';
+
+const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
+const fail = (s: string) => ({ content: [{ type: 'text' as const, text: s }], isError: true });
+
+function fmtTask(t: Task, projects: Map<string, Project>, today: string): string {
+  const bits = [`[${t.completedAt ? 'x' : ' '}] ${t.title}`, `id:${t.id}`];
+  if (t.date) bits.push(`date:${t.date}${t.time ? ' ' + t.time : ''} (${formatDay(t.date, today)})`);
+  if (t.deadline) bits.push(`deadline:${t.deadline}`);
+  if (t.durationMin) bits.push(`duration:${t.durationMin}m`);
+  if (t.priority < 4) bits.push(`p${t.priority}`);
+  bits.push(t.projectId ? `#${projects.get(t.projectId)?.name ?? 'project'}` : '#Inbox');
+  if (t.labels.length) bits.push(t.labels.map((l) => '@' + l).join(' '));
+  if (t.recurrence) bits.push(`repeats:${describeRecurrence(t.recurrence)}`);
+  if (t.source) bits.push(`from-note:${t.source.noteId}`);
+  return bits.join(' · ');
+}
+
+export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
+  const server = new McpServer({ name: 'margin', version: '0.1.0' }, {
+    instructions: 'Margin is the user\'s task and notes app. Use list_tasks view=today for "what should I do today". Prefer add_task with natural `text` (e.g. "Call Ana tomorrow 3pm #Work p2"). Tasks created from notes link back to their source line. Destructive changes go to Trash and can be restored in the app.',
+  });
+  const run = (ops: Op[]) => {
+    const r = applyOps(db, user.id, ops, user.tz);
+    const bad = r.find((x) => !x.ok);
+    if (bad) throw new Error(bad.error || 'change rejected');
+    return r;
+  };
+  const today = () => todayIn(user.tz);
+  const projects = () => new Map(allRecords(db, user.id, 'project').filter((p) => !p.deletedAt).map((p) => [p.id, p]));
+  const findProject = (name: string, create: boolean): string | null => {
+    const p = [...projects().values()].find((x) => x.name.toLowerCase() === name.replace(/^#/, '').toLowerCase());
+    if (p) return p.id;
+    if (!create) throw new Error(`No project named "${name}"`);
+    const id = uid('p_');
+    run([newOp('put', { kind: 'project', id, fields: { name: name.replace(/^#/, '') } })]);
+    return id;
+  };
+  const link = (kind: string, id: string) => `${baseUrl}/${kind === 'task' ? 'task' : 'notes'}/${id}`;
+
+  server.registerTool('search', {
+    title: 'Search Margin',
+    description: 'Full-text search across tasks, notes and projects. Returns ids usable with `fetch`.',
+    inputSchema: { query: z.string().describe('Words to search for') },
+    annotations: { readOnlyHint: true },
+  }, async ({ query }) => {
+    const hits = ftsSearch(db, user.id, query, 20).map((h) => ({ id: `${h.kind}:${h.id}`, title: h.title || '(untitled)', url: link(h.kind, h.id), snippet: h.snippet }));
+    return text(JSON.stringify({ results: hits }));
+  });
+
+  server.registerTool('fetch', {
+    title: 'Fetch a task or note',
+    description: 'Full content of a search result by id ("task:<id>" or "note:<id>").',
+    inputSchema: { id: z.string() },
+    annotations: { readOnlyHint: true },
+  }, async ({ id }) => {
+    const [kind, rid] = id.includes(':') ? id.split(/:(.*)/s) : ['task', id];
+    if (kind === 'note') {
+      const n = getRecord(db, user.id, 'note', rid);
+      if (!n || n.deletedAt) return fail('Note not found');
+      const md = n.blocks.map((b) => (b.taskId ? `${blocksToMarkdown({ title: '', blocks: [b] }).trim()}  <!-- block:${b.id} task:${b.taskId} -->` : `${blocksToMarkdown({ title: '', blocks: [b] }).trim()}  <!-- block:${b.id} -->`)).join('\n');
+      return text(JSON.stringify({ id, title: n.title, text: md, url: link('note', n.id), metadata: { tags: n.tags, updatedAt: n.updatedAt } }));
+    }
+    const t = getRecord(db, user.id, 'task', rid);
+    if (!t || t.deletedAt) return fail('Task not found');
+    const body = [fmtTask(t, projects(), today()), t.description ? `\n${t.description}` : '', t.source ? `\nSource line (note ${t.source.noteTitle ?? t.source.noteId}): "${t.source.excerpt}"` : ''].join('');
+    return text(JSON.stringify({ id, title: t.title, text: body, url: link('task', t.id), metadata: { completed: !!t.completedAt } }));
+  });
+
+  server.registerTool('list_tasks', {
+    title: 'List tasks',
+    description: 'List open tasks for a view: today (incl. overdue), inbox, upcoming, project, or completed.',
+    inputSchema: {
+      view: z.enum(['today', 'inbox', 'upcoming', 'project', 'completed']).default('today'),
+      project: z.string().optional().describe('Project name when view=project'),
+      limit: z.number().int().min(1).max(200).default(50),
+    },
+    annotations: { readOnlyHint: true },
+  }, async ({ view, project, limit }) => {
+    const tasks = allRecords(db, user.id, 'task');
+    const P = projects();
+    const t0 = today();
+    let list: Task[] = [];
+    let head = '';
+    if (view === 'today') {
+      const v = todayView(tasks, t0);
+      list = [...v.overdue, ...v.due];
+      head = `Today ${t0}: ${v.overdue.length} overdue, ${v.due.length} due`;
+    } else if (view === 'inbox') list = inboxView(tasks);
+    else if (view === 'upcoming') list = upcomingView(tasks, t0).days.flatMap((d) => d.tasks);
+    else if (view === 'project') {
+      if (!project) return fail('project is required for view=project');
+      const pid = findProject(project, false);
+      list = tasks.filter((t) => t.projectId === pid && !t.deletedAt && !t.completedAt);
+    } else list = tasks.filter((t) => t.completedAt && !t.deletedAt).sort((a, b) => (b.completedAt! > a.completedAt! ? 1 : -1));
+    const lines = list.slice(0, limit).map((t) => fmtTask(t, P, t0));
+    return text([head, ...lines].filter(Boolean).join('\n') || 'No tasks.');
+  });
+
+  server.registerTool('add_task', {
+    title: 'Add a task',
+    description: 'Create a task. `text` accepts natural language like "Send invoice every Friday at 9am #Clients @finance p1". Explicit fields override parsed ones. Projects that do not exist are created only when create_project is true.',
+    inputSchema: {
+      text: z.string().optional(),
+      title: z.string().optional(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+      deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      duration_minutes: z.number().int().positive().optional(),
+      priority: z.number().int().min(1).max(4).optional(),
+      project: z.string().optional(),
+      labels: z.array(z.string()).optional(),
+      description: z.string().optional(),
+      create_project: z.boolean().default(false),
+    },
+  }, async (a) => {
+    if (!a.text && !a.title) return fail('Provide text or title');
+    const P = [...projects().values()].map((p) => ({ id: p.id, name: p.name }));
+    const parsed = a.text ? parseQuickAdd(a.text, { today: today(), locale: user.locale, projects: P }) : null;
+    let projectId: string | null = parsed?.projectId ?? null;
+    const pname = a.project ?? parsed?.projectName;
+    if (pname) projectId = findProject(pname, a.create_project || (!!parsed?.projectName && !a.project));
+    const id = uid('t_');
+    const fields: Partial<Task> = {
+      title: a.title ?? parsed?.title ?? a.text!, date: a.date ?? parsed?.date ?? null, time: a.time ?? parsed?.time ?? null,
+      tz: user.tz, deadline: a.deadline ?? parsed?.deadline ?? null, durationMin: a.duration_minutes ?? parsed?.durationMin ?? null,
+      priority: (a.priority ?? parsed?.priority ?? 4) as Task['priority'], projectId, labels: a.labels ?? parsed?.labels ?? [],
+      recurrence: parsed?.recurrence ?? null, description: a.description,
+    };
+    run([newOp('put', { kind: 'task', id, fields })]);
+    return text(`Created: ${fmtTask(getRecord(db, user.id, 'task', id)!, projects(), today())}`);
+  });
+
+  server.registerTool('update_task', {
+    title: 'Update a task',
+    description: 'Change fields of a task. Use null to clear date/time/deadline. Moving a work block never changes its deadline unless you pass one.',
+    inputSchema: {
+      id: z.string(),
+      title: z.string().optional(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      time: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+      deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      duration_minutes: z.number().int().positive().nullable().optional(),
+      priority: z.number().int().min(1).max(4).optional(),
+      project: z.string().nullable().optional().describe('Project name, or null for Inbox'),
+      labels: z.array(z.string()).optional(),
+      description: z.string().optional(),
+    },
+  }, async (a) => {
+    const t = getRecord(db, user.id, 'task', a.id);
+    if (!t || t.deletedAt) return fail('Task not found');
+    const f: Record<string, unknown> = {};
+    for (const k of ['title', 'date', 'time', 'deadline', 'priority', 'labels', 'description'] as const) if (a[k] !== undefined) f[k] = a[k];
+    if (a.duration_minutes !== undefined) f.durationMin = a.duration_minutes;
+    if (a.project !== undefined) f.projectId = a.project === null ? null : findProject(a.project, false);
+    run([newOp('put', { kind: 'task', id: a.id, fields: f })]);
+    return text(`Updated: ${fmtTask(getRecord(db, user.id, 'task', a.id)!, projects(), today())}`);
+  });
+
+  for (const [name, t, desc] of [
+    ['complete_task', 'complete', 'Mark a task done (recurring tasks advance to the next occurrence; linked note checkboxes update).'],
+    ['reopen_task', 'reopen', 'Reopen a completed task.'],
+  ] as const) {
+    server.registerTool(name, { title: name.replace('_', ' '), description: desc, inputSchema: { id: z.string() } }, async ({ id }) => {
+      const task = getRecord(db, user.id, 'task', id);
+      if (!task) return fail('Task not found');
+      run([t === 'complete' ? newOp('complete', { id, occurrence: task.date ?? null }) : newOp('reopen', { id })]);
+      return text(`${t === 'complete' ? 'Completed' : 'Reopened'}: ${task.title}`);
+    });
+  }
+
+  server.registerTool('delete_task', {
+    title: 'Move a task to Trash', description: 'Moves a task to Trash (restorable in the app).', inputSchema: { id: z.string() },
+    annotations: { destructiveHint: true },
+  }, async ({ id }) => {
+    run([newOp('delete', { kind: 'task', id })]);
+    return text('Moved to Trash.');
+  });
+
+  server.registerTool('list_projects', { title: 'List projects', description: 'All active projects with open task counts.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () => {
+    const tasks = allRecords(db, user.id, 'task');
+    const lines = [...projects().values()].filter((p) => !p.archived).map((p) => `${p.name} · id:${p.id} · ${tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt).length} open`);
+    return text(lines.join('\n') || 'No projects yet.');
+  });
+
+  server.registerTool('create_project', { title: 'Create project', description: 'Create a project.', inputSchema: { name: z.string().min(1) } }, async ({ name }) => {
+    const id = findProject(name, true);
+    return text(`Project ready: ${name} · id:${id}`);
+  });
+
+  server.registerTool('list_notes', {
+    title: 'List notes', description: 'Recent notes, optionally filtered by words in title/body.',
+    inputSchema: { query: z.string().optional(), limit: z.number().int().min(1).max(100).default(20) }, annotations: { readOnlyHint: true },
+  }, async ({ query, limit }) => {
+    let notes = allRecords(db, user.id, 'note').filter((n) => !n.deletedAt);
+    if (query) {
+      const ids = new Set(ftsSearch(db, user.id, query, 100).filter((h) => h.kind === 'note').map((h) => h.id));
+      notes = notes.filter((n) => ids.has(n.id));
+    }
+    notes.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+    return text(notes.slice(0, limit).map((n) => `${n.title || 'Untitled'} · id:note:${n.id} · updated ${n.updatedAt.slice(0, 10)}`).join('\n') || 'No notes.');
+  });
+
+  server.registerTool('create_note', {
+    title: 'Create note', description: 'Create a note from Markdown (headings, - [ ] checklists, bullets, code fences).',
+    inputSchema: { title: z.string(), markdown: z.string().default(''), tags: z.array(z.string()).default([]) },
+  }, async ({ title, markdown, tags }) => {
+    const id = uid('n_');
+    const parsed = markdownToBlocks(markdown);
+    run([newOp('put', { kind: 'note', id, fields: { title, blocks: parsed.blocks, tags } })]);
+    return text(`Created note "${title}" · id:note:${id}`);
+  });
+
+  server.registerTool('append_to_note', {
+    title: 'Append to note', description: 'Append Markdown to the end of an existing note.',
+    inputSchema: { id: z.string().describe('note id, with or without "note:" prefix'), markdown: z.string() },
+  }, async ({ id, markdown }) => {
+    const nid = id.replace(/^note:/, '');
+    const n = getRecord(db, user.id, 'note', nid);
+    if (!n || n.deletedAt) return fail('Note not found');
+    const add = markdownToBlocks(markdown).blocks;
+    let after: string | null = n.blocks[n.blocks.length - 1]?.id ?? null;
+    const upsert = add.map((block) => { const u = { block, prev: null, after }; after = block.id; return u; });
+    run([newOp('patchNote', { noteId: nid, upsert })]);
+    return text(`Appended ${add.length} block(s) to "${n.title}".`);
+  });
+
+  server.registerTool('convert_note_lines', {
+    title: 'Turn note lines into linked tasks',
+    description: 'Propose or create tasks from specific lines of a note. Each task links back to its line and ticking either side updates the other. Lines already converted are skipped. Use dry_run=true first to show the user the proposals.',
+    inputSchema: {
+      note_id: z.string(),
+      block_ids: z.array(z.string()).optional().describe('Block ids from fetch output'),
+      line_texts: z.array(z.string()).optional().describe('Alternatively, exact or partial text of the lines'),
+      dry_run: z.boolean().default(true),
+    },
+  }, async ({ note_id, block_ids, line_texts, dry_run }) => {
+    const nid = note_id.replace(/^note:/, '');
+    const n = getRecord(db, user.id, 'note', nid);
+    if (!n || n.deletedAt) return fail('Note not found');
+    const chosen = n.blocks.filter((b) => b.text.trim() && (block_ids?.includes(b.id) || line_texts?.some((t) => b.text.toLowerCase().includes(t.toLowerCase()))));
+    if (!chosen.length) return fail('No matching lines found in that note.');
+    const P = [...projects().values()].map((p) => ({ id: p.id, name: p.name }));
+    const items = chosen.filter((b) => !b.taskId).map((b) => {
+      const p = parseQuickAdd(b.text, { today: today(), locale: user.locale, projects: P });
+      return { blockId: b.id, fields: { title: p.title || b.text, date: p.date ?? null, time: p.time ?? null, deadline: p.deadline ?? null, durationMin: p.durationMin ?? null, priority: p.priority, labels: p.labels, projectId: p.projectId ?? n.projectId ?? null, tz: user.tz, recurrence: p.recurrence ?? null } as Partial<Task> };
+    });
+    const skipped = chosen.length - items.length;
+    const preview = items.map((i) => `• ${i.fields.title}${i.fields.date ? ' · date ' + i.fields.date : ''}${i.fields.deadline ? ' · deadline ' + i.fields.deadline : ''}`).join('\n');
+    if (dry_run) return text(`Proposed ${items.length} task(s)${skipped ? `, ${skipped} line(s) already linked` : ''}:\n${preview}\nCall again with dry_run=false to create them.`);
+    if (items.length) run([newOp('convert', { noteId: nid, items })]);
+    return text(`Created ${items.length} linked task(s)${skipped ? `; ${skipped} already linked` : ''}:\n${preview}`);
+  });
+
+  return server;
+}
+
+export function mcpHandler(db: DB, publicUrl: () => string) {
+  return async (req: Request, res: Response) => {
+    const token = (req.params as any).token || bearer(req) || (typeof req.query.token === 'string' ? req.query.token : null);
+    const found = userForToken(db, token);
+    if (!found || !['mcp', 'api'].includes(found.kind)) {
+      res.status(401).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized: create an assistant token in Margin → Settings → Connect an assistant' }, id: null });
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.status(405).setHeader('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
+      return;
+    }
+    const server = buildMcpServer(db, found.user, publicUrl());
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on('close', () => {
+      transport.close();
+      server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req as any, res as any, req.body);
+  };
+}
+
+export type { Note };

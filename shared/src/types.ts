@@ -1,0 +1,150 @@
+// Portable domain model for Margin. Everything here is plain JSON so native
+// clients, widgets, the server and MCP tools can share the same records.
+
+export type ID = string;
+export type Priority = 1 | 2 | 3 | 4; // 1 = highest (p1)
+export type Kind = 'task' | 'note' | 'project';
+
+export interface BaseRecord {
+  id: ID;
+  createdAt: string; // ISO instant
+  updatedAt: string; // ISO instant
+  deletedAt?: string | null; // trash marker (soft delete / tombstone)
+  rev?: number; // server sequence number of the last change
+}
+
+export interface Project extends BaseRecord {
+  name: string;
+  color?: string | null;
+  archived?: boolean;
+  order: number;
+  parentId?: ID | null; // project folders
+}
+
+export type RecurrenceFreq = 'day' | 'week' | 'month' | 'year';
+
+export interface Recurrence {
+  freq: RecurrenceFreq;
+  interval: number;
+  byDay?: number[]; // 0 = Sunday … 6 = Saturday
+  monthDay?: number;
+  /** fixed = "every Monday"; after = "3 days after I finish" */
+  mode: 'fixed' | 'after';
+  /** first occurrence, used to keep "every 2 weeks" on the right weeks */
+  anchor?: string | null;
+  /** human text as typed, e.g. "every Friday" */
+  text: string;
+}
+
+export interface Reminder {
+  id: ID;
+  type: 'relative' | 'absolute';
+  minutesBefore?: number; // relative: follows the task when rescheduled
+  at?: string; // absolute ISO instant: stays put
+}
+
+export interface SourceLink {
+  noteId: ID;
+  blockId: ID;
+  /** original wording of the line, kept even if the task title is edited */
+  excerpt: string;
+  noteTitle?: string;
+}
+
+export interface Task extends BaseRecord {
+  title: string;
+  description?: string;
+  projectId: ID | null; // null = Inbox
+  parentId?: ID | null; // subtasks
+  labels: string[];
+  priority: Priority;
+  /** all-day / scheduled local date YYYY-MM-DD */
+  date?: string | null;
+  /** local wall-clock start HH:mm (in tz) */
+  time?: string | null;
+  /** IANA zone the wall-clock time belongs to */
+  tz?: string | null;
+  durationMin?: number | null;
+  /** hard deadline, local date */
+  deadline?: string | null;
+  recurrence?: Recurrence | null;
+  reminders?: Reminder[];
+  completedAt?: string | null;
+  /** completion records of a recurring series point back at the series task */
+  seriesId?: ID | null;
+  occurrence?: string | null;
+  order: number;
+  estimateMin?: number | null;
+  actualMin?: number | null;
+  source?: SourceLink | null;
+}
+
+export type BlockType = 'p' | 'h1' | 'h2' | 'h3' | 'check' | 'bullet' | 'quote' | 'code';
+
+export interface Block {
+  id: ID;
+  type: BlockType;
+  text: string;
+  checked?: boolean;
+  taskId?: ID | null;
+  /** set when a sync merge kept two competing versions of the same block */
+  conflictOf?: ID | null;
+}
+
+export interface Note extends BaseRecord {
+  title: string;
+  blocks: Block[];
+  tags: string[];
+  pinned?: boolean;
+  projectId?: ID | null;
+}
+
+export type AnyRecord = Task | Note | Project;
+export type RecordOf<K extends Kind> = K extends 'task' ? Task : K extends 'note' ? Note : Project;
+
+// ---------------------------------------------------------------------------
+// Mutations. Every change, on any client or via MCP, is one of these. They are
+// idempotent by opId and deterministic, so retries never duplicate anything.
+
+interface OpBase {
+  opId: string;
+  at: string; // ISO instant when the user acted
+}
+
+export type Op =
+  | (OpBase & { t: 'put'; kind: Kind; id: ID; fields: Record<string, unknown>; baseRev?: number | null })
+  | (OpBase & { t: 'delete'; kind: Kind; id: ID })
+  | (OpBase & { t: 'restore'; kind: Kind; id: ID })
+  | (OpBase & { t: 'complete'; id: ID; occurrence?: string | null })
+  | (OpBase & { t: 'reopen'; id: ID })
+  | (OpBase & { t: 'convert'; noteId: ID; items: { blockId: ID; fields: Partial<Task> }[] })
+  | (OpBase & { t: 'unlink'; taskId: ID })
+  | (OpBase & { t: 'checkBlock'; noteId: ID; blockId: ID; checked: boolean })
+  | (OpBase & { t: 'patchNote'; noteId: ID } & NotePatch);
+
+/**
+ * Block-level note edit. Each changed block carries the version it was edited
+ * from (`prev`), so the server can detect a concurrent edit of the same block
+ * and keep both versions instead of silently overwriting one.
+ */
+export interface NotePatch {
+  title?: string;
+  prevTitle?: string;
+  tags?: string[];
+  pinned?: boolean;
+  upsert?: { block: Block; prev?: Pick<Block, 'type' | 'text'> | null; after?: ID | null }[];
+  remove?: { id: ID; prev?: Pick<Block, 'type' | 'text'> | null }[];
+}
+
+export interface Store {
+  get<K extends Kind>(kind: K, id: ID): RecordOf<K> | undefined;
+  put<K extends Kind>(kind: K, rec: RecordOf<K>): void;
+  /** server only: a past revision, used as the merge base for notes */
+  getRevision?(kind: 'note', id: ID, rev: number): Note | undefined;
+}
+
+export interface Settings {
+  tz: string;
+  locale: string;
+  weekStart: 0 | 1;
+}
