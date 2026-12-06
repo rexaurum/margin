@@ -66,7 +66,7 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
    - **Claude Code**: `claude mcp add --transport http margin https://…/mcp/mgn_m_…`
 3. Ask something like "What's on my Margin today?" or "Turn the action lines in my *Meeting minutes* note into tasks."
 
-**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `list_tasks`, `add_task` (accepts natural language), `update_task`, `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects`, `create_project`, `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
+**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task`, `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects`, `create_project`, `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
 
 Treat a connection address like a password, and revoke it in Settings if it leaks. Revoked tokens stop working immediately. Full OAuth for connectors is planned.
 
@@ -91,7 +91,7 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 ## Tests
 
 ```bash
-npm test                     # 64 unit/integration tests (domain, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 65 unit/integration tests (domain, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)

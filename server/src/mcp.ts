@@ -28,6 +28,7 @@ function fmtTask(t: Task, projects: Map<string, Project>, today: string): string
   if (t.labels.length) bits.push(t.labels.map((l) => '@' + l).join(' '));
   if (t.recurrence) bits.push(`repeats:${describeRecurrence(t.recurrence)}`);
   if (t.source) bits.push(`from-note:${t.source.noteId}`);
+  if (t.parentId) bits.push(`subtask-of:${t.parentId}`);
   return bits.join(' · ');
 }
 
@@ -92,7 +93,8 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     }
     const t = getRecord(db, user.id, 'task', rid);
     if (!t || t.deletedAt) return fail('Task not found');
-    const body = [fmtTask(t, projects(), today()), t.description ? `\n${t.description}` : '', t.source ? `\nSource line (note ${t.source.noteTitle ?? t.source.noteId}): "${t.source.excerpt}"` : ''].join('');
+    const subs = allRecords(db, user.id, 'task').filter((s) => s.parentId === t.id && !s.deletedAt).sort((x, y) => x.order - y.order);
+    const body = [fmtTask(t, projects(), today()), t.description ? `\n${t.description}` : '', t.source ? `\nSource line (note ${t.source.noteTitle ?? t.source.noteId}): "${t.source.excerpt}"` : '', subs.length ? `\n\nSubtasks:\n${subs.map((s) => fmtTask(s, projects(), today())).join('\n')}` : ''].join('');
     return text(JSON.stringify({ id, title: t.title, text: body, url: link('task', t.id), metadata: { completed: !!t.completedAt } }));
   });
 
@@ -152,7 +154,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
 
   server.registerTool('add_task', {
     title: 'Add a task',
-    description: 'Create a task. `text` accepts natural language like "Send invoice every Friday at 9am #Clients @finance p1". Explicit fields override parsed ones. Projects that do not exist are created only when create_project is true.',
+    description: 'Create a task. `text` accepts natural language like "Send invoice every Friday at 9am #Clients @finance p1". Explicit fields override parsed ones. Projects that do not exist are created only when create_project is true. Pass parent_id to make it a subtask.',
     inputSchema: {
       text: z.string().optional(),
       title: z.string().optional(),
@@ -166,12 +168,17 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
       labels: z.array(z.string()).optional(),
       description: z.string().optional(),
       create_project: z.boolean().default(false),
+      parent_id: z.string().optional().describe('Id of an open task to put this under as a subtask. It joins that task’s project, so leave project and section out'),
     },
   }, async (a) => {
     if (!a.text && !a.title) return fail('Provide text or title');
+    const parent = a.parent_id ? getRecord(db, user.id, 'task', a.parent_id.replace(/^task:/, '')) : null;
+    if (a.parent_id && (!parent || parent.deletedAt)) return fail('Parent task not found');
+    if (parent?.completedAt) return fail('The parent task is completed. Reopen it first.');
     const P = [...projects().values()].map((p) => ({ id: p.id, name: p.name }));
     const parsed = a.text ? parseQuickAdd(a.text, { today: today(), locale: user.locale, projects: P }) : null;
-    let projectId: string | null = parsed?.projectId ?? null;
+    if (parent && (a.project || a.section || parsed?.projectId || parsed?.projectName)) return fail('A subtask uses its parent’s project. Leave out project and section.');
+    let projectId: string | null = parent ? parent.projectId ?? null : parsed?.projectId ?? null;
     const pname = a.project ?? parsed?.projectName;
     if (pname) projectId = findProject(pname, a.create_project || (!!parsed?.projectName && !a.project));
     const id = uid('t_');
@@ -179,7 +186,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
       title: a.title ?? parsed?.title ?? a.text!, date: a.date ?? parsed?.date ?? null, time: a.time ?? parsed?.time ?? null,
       tz: user.tz, deadline: a.deadline ?? parsed?.deadline ?? null, durationMin: a.duration_minutes ?? parsed?.durationMin ?? null,
       priority: (a.priority ?? parsed?.priority ?? 4) as Task['priority'], projectId, sectionId: a.section ? findSection(a.section, projectId) : null, labels: a.labels ?? parsed?.labels ?? [],
-      recurrence: parsed?.recurrence ?? null, description: a.description,
+      recurrence: parsed?.recurrence ?? null, description: a.description, parentId: parent?.id ?? null,
     };
     run([newOp('put', { kind: 'task', id, fields })]);
     return text(`Created: ${fmtTask(getRecord(db, user.id, 'task', id)!, projects(), today())}`);
