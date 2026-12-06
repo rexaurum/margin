@@ -84,6 +84,30 @@ describe('server', () => {
       expect(added.content[0].text).toMatch(/Call Ana .* p2/);
     });
 
+    it('reads filters, moves between sections and uses templates', async () => {
+      const auth = { Authorization: `Bearer ${token}` };
+      const put = (kind: string, id: string, fields: object) => ({ t: 'put', kind, id, opId: `org_${id}`, at: at(), fields });
+      await request(app).post('/api/sync/push').set(auth).send({ ops: [
+        put('project', 'p_trip', { name: 'Trip', sections: [{ id: 's1', name: 'Book' }, { id: 's2', name: 'Pack' }] }),
+        put('filter', 'f1', { name: 'Urgent', query: { priorities: [1], text: 'visa' } }),
+        put('template', 'm1', { name: 'Packing', sections: [{ id: 'x', name: 'pack' }], tasks: [{ key: 'k', title: 'Socks', day: 2, priority: 4, labels: [], sectionId: 'x' }] }),
+      ] });
+      const call = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })) as any).content[0].text as string;
+      const id = (await call('add_task', { title: 'Get visa', project: 'Trip', section: 'book', priority: 1 })).match(/id:(\S+)/)![1];
+      expect(await call('update_task', { id, section: 'Pack' })).toContain('section:Pack');
+      expect(await call('update_task', { id, section: 'Nope' })).toContain('Sections: Book, Pack');
+      expect(await call('list_tasks', { view: 'filter', filter: 'urgent' })).toMatch(/Urgent .*: 1\n.*Get visa/);
+      expect(await call('list_tasks', { view: 'filter', filter: 'zzz' })).toContain('Available: Urgent');
+      expect(await call('use_template', { template: 'packing', project: 'Trip', start: '2027-01-01' })).toContain('Created 1 tasks');
+      expect(await call('list_tasks', { view: 'project', project: 'Trip' })).toMatch(/Socks.*2027-01-03.*section:Pack/);
+      expect(await call('list_projects', {})).toContain('sections: Book (0), Pack (2)');
+      expect(await call('use_template', { template: 'packing' })).toContain('Give either');
+      const ex = (await request(app).get('/api/export').set(auth)).body;
+      expect([ex.filters.length, ex.templates.length]).toEqual([1, 1]);
+      const hits = JSON.parse(await call('search', { query: 'packing' })).results;
+      expect(hits).toEqual([]); // filters and templates aren't search results
+    });
+
     it('rejects requests without a valid assistant token', async () => {
       const r = await request(app).post('/mcp/nope').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
       expect(r.status).toBe(401);

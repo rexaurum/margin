@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
-  addDays, blocksToMarkdown, describeRecurrence, eventItems, fromMin, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
+  addDays, blocksToMarkdown, describeRecurrence, eventItems, filterTasks, fromMin, describeQuery, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
   todayView, uid, upcomingView, type Note, type Op, type Project, type Task,
 } from '@margin/shared';
 import { allRecords, applyOps, ftsSearch, getRecord, type DB } from './db';
@@ -23,6 +23,8 @@ function fmtTask(t: Task, projects: Map<string, Project>, today: string): string
   if (t.durationMin) bits.push(`duration:${t.durationMin}m`);
   if (t.priority < 4) bits.push(`p${t.priority}`);
   bits.push(t.projectId ? `#${projects.get(t.projectId)?.name ?? 'project'}` : '#Inbox');
+  const section = t.projectId ? projects.get(t.projectId)?.sections?.find((s) => s.id === t.sectionId) : undefined;
+  if (section) bits.push(`section:${section.name}`);
   if (t.labels.length) bits.push(t.labels.map((l) => '@' + l).join(' '));
   if (t.recurrence) bits.push(`repeats:${describeRecurrence(t.recurrence)}`);
   if (t.source) bits.push(`from-note:${t.source.noteId}`);
@@ -48,6 +50,18 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     const id = uid('p_');
     run([newOp('put', { kind: 'project', id, fields: { name: name.replace(/^#/, '') } })]);
     return id;
+  };
+  const findSection = (name: string, projectId: string | null | undefined): string => {
+    const list = (projectId && projects().get(projectId)?.sections) || [];
+    const s = list.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!s) throw new Error(list.length ? `No section named "${name}". Sections: ${list.map((x) => x.name).join(', ')}` : 'That project has no sections.');
+    return s.id;
+  };
+  const byName = <T extends { name: string; deletedAt?: string | null }>(list: T[], name: string, what: string): T => {
+    const live = list.filter((x) => !x.deletedAt);
+    const hit = live.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!hit) throw new Error(`No ${what} named "${name}". ${live.length ? `Available: ${live.map((x) => x.name).join(', ')}` : `There are no ${what}s yet.`}`);
+    return hit;
   };
   const link = (kind: string, id: string) => `${baseUrl}/${kind === 'task' ? 'task' : 'notes'}/${id}`;
 
@@ -100,14 +114,15 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
 
   server.registerTool('list_tasks', {
     title: 'List tasks',
-    description: 'List open tasks for a view: today (incl. overdue), inbox, upcoming, project, or completed.',
+    description: 'List open tasks for a view: today (incl. overdue), inbox, upcoming, project, filter (one the user saved), or completed.',
     inputSchema: {
-      view: z.enum(['today', 'inbox', 'upcoming', 'project', 'completed']).default('today'),
+      view: z.enum(['today', 'inbox', 'upcoming', 'project', 'filter', 'completed']).default('today'),
       project: z.string().optional().describe('Project name when view=project'),
+      filter: z.string().optional().describe('Saved filter name when view=filter; list_filters shows them'),
       limit: z.number().int().min(1).max(200).default(50),
     },
     annotations: { readOnlyHint: true },
-  }, async ({ view, project, limit }) => {
+  }, async ({ view, project, filter, limit }) => {
     const tasks = allRecords(db, user.id, 'task');
     const P = projects();
     const t0 = today();
@@ -123,6 +138,11 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
       if (!project) return fail('project is required for view=project');
       const pid = findProject(project, false);
       list = tasks.filter((t) => t.projectId === pid && !t.deletedAt && !t.completedAt);
+    } else if (view === 'filter') {
+      if (!filter) return fail('filter is required for view=filter');
+      const f = byName(allRecords(db, user.id, 'filter'), filter, 'filter');
+      list = filterTasks(tasks, f.query, t0, new Set([...P.values()].filter((p) => p.archived).map((p) => p.id)));
+      head = `${f.name} (${describeQuery(f.query, [...P.values()])}): ${list.length}`;
     } else list = tasks.filter((t) => t.completedAt && !t.deletedAt).sort((a, b) => (b.completedAt! > a.completedAt! ? 1 : -1));
     const lines = list.slice(0, limit).map((t) => fmtTask(t, P, t0));
     return text([head, ...lines].filter(Boolean).join('\n') || 'No tasks.');
@@ -140,6 +160,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
       duration_minutes: z.number().int().positive().optional(),
       priority: z.number().int().min(1).max(4).optional(),
       project: z.string().optional(),
+      section: z.string().optional().describe('Existing section of the project'),
       labels: z.array(z.string()).optional(),
       description: z.string().optional(),
       create_project: z.boolean().default(false),
@@ -155,7 +176,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     const fields: Partial<Task> = {
       title: a.title ?? parsed?.title ?? a.text!, date: a.date ?? parsed?.date ?? null, time: a.time ?? parsed?.time ?? null,
       tz: user.tz, deadline: a.deadline ?? parsed?.deadline ?? null, durationMin: a.duration_minutes ?? parsed?.durationMin ?? null,
-      priority: (a.priority ?? parsed?.priority ?? 4) as Task['priority'], projectId, labels: a.labels ?? parsed?.labels ?? [],
+      priority: (a.priority ?? parsed?.priority ?? 4) as Task['priority'], projectId, sectionId: a.section ? findSection(a.section, projectId) : null, labels: a.labels ?? parsed?.labels ?? [],
       recurrence: parsed?.recurrence ?? null, description: a.description,
     };
     run([newOp('put', { kind: 'task', id, fields })]);
@@ -174,6 +195,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
       duration_minutes: z.number().int().positive().nullable().optional(),
       priority: z.number().int().min(1).max(4).optional(),
       project: z.string().nullable().optional().describe('Project name, or null for Inbox'),
+      section: z.string().nullable().optional().describe('Existing section of the task’s project, or null for none'),
       labels: z.array(z.string()).optional(),
       description: z.string().optional(),
     },
@@ -184,6 +206,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     for (const k of ['title', 'date', 'time', 'deadline', 'priority', 'labels', 'description'] as const) if (a[k] !== undefined) f[k] = a[k];
     if (a.duration_minutes !== undefined) f.durationMin = a.duration_minutes;
     if (a.project !== undefined) f.projectId = a.project === null ? null : findProject(a.project, false);
+    if (a.section !== undefined) f.sectionId = a.section === null ? null : findSection(a.section, (a.project === undefined ? t.projectId : f.projectId) as string | null);
     run([newOp('put', { kind: 'task', id: a.id, fields: f })]);
     return text(`Updated: ${fmtTask(getRecord(db, user.id, 'task', a.id)!, projects(), today())}`);
   });
@@ -210,8 +233,34 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
 
   server.registerTool('list_projects', { title: 'List projects', description: 'All active projects with open task counts.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () => {
     const tasks = allRecords(db, user.id, 'task');
-    const lines = [...projects().values()].filter((p) => !p.archived).map((p) => `${p.name} · id:${p.id} · ${tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt).length} open`);
+    const lines = [...projects().values()].filter((p) => !p.archived).map((p) => `${p.name} · id:${p.id} · ${tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt).length} open${p.sections?.length ? ` · sections: ${p.sections.map((s) => `${s.name} (${tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt && sectionOf(t, p) === s.id).length})`).join(', ')}` : ''}`);
     return text(lines.join('\n') || 'No projects yet.');
+  });
+
+  server.registerTool('list_filters', { title: 'List saved filters', description: 'The user’s saved filters. Read one with list_tasks view=filter.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () =>
+    text(allRecords(db, user.id, 'filter').filter((f) => !f.deletedAt).map((f) => `${f.name} · ${describeQuery(f.query, [...projects().values()])}`).join('\n') || 'No saved filters yet.'));
+
+  server.registerTool('list_templates', { title: 'List templates', description: 'Reusable sets of tasks. Start one with use_template.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () =>
+    text(allRecords(db, user.id, 'template').filter((t) => !t.deletedAt).map((t) => `${t.name} · ${t.tasks.length} tasks: ${t.tasks.slice(0, 8).map((x) => x.title).join('; ')}${t.tasks.length > 8 ? '; …' : ''}`).join('\n') || 'No templates yet.'));
+
+  server.registerTool('use_template', {
+    title: 'Use a template',
+    description: 'Create the tasks of a saved template, in a new project (new_project) or an existing one (project). Dates count from start.',
+    inputSchema: {
+      template: z.string(),
+      new_project: z.string().min(1).optional().describe('Name for a new project'),
+      project: z.string().optional().describe('Existing project to add to'),
+      start: z.string().optional().describe('YYYY-MM-DD, default today'),
+    },
+  }, async (a) => {
+    if (!a.new_project === !a.project) return fail('Give either new_project or project');
+    const start = a.start || today();
+    if (!isValidDate(start)) return fail('start must be YYYY-MM-DD');
+    const t = byName(allRecords(db, user.id, 'template'), a.template, 'template');
+    const projectId = a.project ? findProject(a.project, false)! : uid('p_');
+    const plan = planTemplate(t, { projectId, start, tz: user.tz, uid, existing: projects().get(projectId)?.sections || [] });
+    run([newOp('put', { kind: 'project', id: projectId, fields: { sections: plan.sections, ...(a.new_project ? { name: a.new_project, layout: t.layout ?? null } : {}) } }), ...plan.tasks.map((x) => newOp('put', { kind: 'task', id: x.id, fields: x.fields as Record<string, unknown> }))]);
+    return text(`Created ${plan.tasks.length} tasks in ${a.new_project || a.project}, starting ${start}.`);
   });
 
   server.registerTool('create_project', { title: 'Create project', description: 'Create a project.', inputSchema: { name: z.string().min(1) } }, async ({ name }) => {

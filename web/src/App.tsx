@@ -8,9 +8,12 @@ import { I } from './ui/icons';
 import { Capture } from './ui/Capture';
 import { TaskDetail } from './ui/TaskDetail';
 import { useSelection } from './ui/tasks';
-import { Browse, Completed, Inbox, NotesIndex, ProjectPage, Projects, Search, Today, Trash, Upcoming } from './views/Lists';
+import { Browse, Completed, Inbox, NotesIndex, Projects, Search, Today, Trash, Upcoming } from './views/Lists';
 import { NoteEditor } from './views/NoteEditor';
 import { Settings } from './views/Settings';
+import { ProjectPage } from './views/Project';
+import { FilterPage, FiltersPage, NewFilter, useFilterData } from './views/Filters';
+import { TemplatePage, TemplatesPage } from './views/Templates';
 import { CalendarPage } from './views/Calendar';
 
 export function App() {
@@ -65,8 +68,10 @@ export function App() {
         {data.projects.filter((p) => !p.deletedAt && !p.archived).sort((a, b) => a.order - b.order).map((p) => (
           <NavLink key={p.id} className="nav-item" to={`/projects/${p.id}`}># {p.name}</NavLink>
         ))}
-        <NavLink className="nav-item muted" to="/projects">All projects</NavLink>
+        <NavLink className="nav-item muted" to="/projects" end>All projects</NavLink>
+        <FilterNav />
         <div className="nav-section">More</div>
+        <NavLink className="nav-item" to="/templates"><I.template /> Templates</NavLink>
         <NavLink className="nav-item" to="/completed"><I.done /> Completed</NavLink>
         <NavLink className="nav-item" to="/trash"><I.trash /> Trash</NavLink>
         <NavLink className="nav-item" to="/settings"><I.settings /> Settings</NavLink>
@@ -86,6 +91,11 @@ export function App() {
           <Route path="/notes/:id" element={<NoteEditor projects={data.projects} />} />
           <Route path="/projects" element={<Projects />} />
           <Route path="/projects/:id" element={<ProjectPage />} />
+          <Route path="/filters" element={<FiltersPage />} />
+          <Route path="/filters/new" element={<NewFilter />} />
+          <Route path="/filters/:id" element={<FilterPage />} />
+          <Route path="/templates" element={<TemplatesPage />} />
+          <Route path="/templates/:id" element={<TemplatePage />} />
           <Route path="/search" element={<Search />} />
           <Route path="/browse" element={<Browse />} />
           <Route path="/completed" element={<Completed />} />
@@ -113,6 +123,17 @@ export function App() {
       {capture && <Capture onClose={() => setCapture(null)} projects={data.projects} initial={capture} />}
       <Toasts />
     </div>
+  );
+}
+
+function FilterNav() {
+  const { live, run } = useFilterData();
+  return (
+    <>
+      <div className="nav-section">Filters</div>
+      {live.map((f) => <NavLink key={f.id} className="nav-item" to={`/filters/${f.id}`}><I.filter /> {f.name} <span className="count">{run(f.query).length || ''}</span></NavLink>)}
+      <NavLink className="nav-item muted" to="/filters" end>{live.length ? 'All filters' : 'Create a filter'}</NavLink>
+    </>
   );
 }
 

@@ -99,7 +99,8 @@ export function InlineAdd({ defaults = {}, placeholder = 'Add a task', projects,
       ...defaults, title: parsed.title, projectId,
       date: parsed.date ?? defaults.date ?? null, time: parsed.time ?? (parsed.date && parsed.date !== defaults.date ? null : defaults.time ?? null), durationMin: parsed.durationMin ?? defaults.durationMin ?? null,
       deadline: parsed.deadline ?? null, recurrence: parsed.recurrence ?? null, labels: [...(defaults.labels || []), ...parsed.labels],
-      priority: parsed.priority,
+      priority: parsed.priority === 4 ? defaults.priority ?? 4 : parsed.priority,
+      sectionId: projectId === (defaults.projectId ?? null) ? defaults.sectionId ?? null : null,
     });
     setText('');
     setLiteral([]);

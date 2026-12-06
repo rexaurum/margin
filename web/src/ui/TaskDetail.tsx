@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  addDays, describeRecurrence, effectiveReminders, formatDay, formatTime, snoozeInstant, instantToLocal, localToInstant, newOp, parseQuickAdd, reminderInstant, uid,
+  addDays, describeRecurrence, effectiveReminders, formatDay, formatTime, snoozeInstant, instantToLocal, localToInstant, newOp, parseQuickAdd, reminderInstant, sectionOf, uid,
   type Priority, type Project, type Reminder, type SnoozeChoice, type Task,
 } from '@margin/shared';
 import { actions, dispatch, getTask, mem, settings, useVersion } from '../data/store';
@@ -90,6 +90,15 @@ export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () 
           {projects.filter((p) => !p.deletedAt && !p.archived).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </div>
+      {!!(task.projectId && pmap.get(task.projectId)?.sections?.length) && (
+        <div className="field">
+          <label htmlFor="f-sec">Section</label>
+          <select id="f-sec" value={sectionOf(task, pmap.get(task.projectId)) ?? ''} onChange={(e) => set({ sectionId: e.target.value || null }, 'Moved')}>
+            <option value="">No section</option>
+            {pmap.get(task.projectId)!.sections!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </div>
+      )}
       <LabelsField task={task} onSet={set} />
       <RepeatField task={task} onSet={set} />
       <RemindersField task={task} tz={tz} onSet={set} />

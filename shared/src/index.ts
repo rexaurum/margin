@@ -8,3 +8,5 @@ export * from './views';
 export * from './markdown';
 export * from './reminders';
 export * from './calendar';
+export * from './filters';
+export * from './templates';

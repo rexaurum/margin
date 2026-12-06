@@ -115,7 +115,8 @@ export function startSync() {
 /** records on this device that the server has never seen */
 export function unsyncedLocalCount() {
   const fresh = (r: { rev?: number }) => r.rev == null;
-  return [...mem.tasks.values()].filter(fresh).length + [...mem.notes.values()].filter(fresh).length + [...mem.projects.values()].filter(fresh).length;
+  return [...mem.tasks.values()].filter(fresh).length + [...mem.notes.values()].filter(fresh).length + [...mem.projects.values()].filter(fresh).length
+    + [...mem.filters.values()].filter(fresh).length + [...mem.templates.values()].filter(fresh).length;
 }
 
 export async function signIn(mode: 'login' | 'signup', server: string, email: string, password: string, uploadLocal: boolean) {
@@ -129,6 +130,8 @@ export async function signIn(mode: 'login' | 'signup', server: string, email: st
     for (const p of mem.projects.values()) ops.push(newOp('put', { kind: 'project', id: p.id, fields: strip(p) }));
     for (const n of mem.notes.values()) ops.push(newOp('put', { kind: 'note', id: n.id, fields: strip(n) as Partial<Note> }));
     for (const t of mem.tasks.values()) ops.push(newOp('put', { kind: 'task', id: t.id, fields: strip(t) }));
+    for (const f of mem.filters.values()) ops.push(newOp('put', { kind: 'filter', id: f.id, fields: strip(f) }));
+    for (const t of mem.templates.values()) ops.push(newOp('put', { kind: 'template', id: t.id, fields: strip(t) }));
     await outbox.enqueue(ops);
   }
   localStorage.setItem('margin.token', r.token);
