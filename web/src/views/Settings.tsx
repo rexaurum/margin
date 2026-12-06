@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { blocksToMarkdown, newOp, type Kind, type Note, type Project, type Task } from '@margin/shared';
 import { dispatch, mem, settings, toast, useData } from '../data/store';
 import { disablePush, enablePush, pushState, testPush } from '../data/push';
+import type { Calendar } from '../data/calendar';
+import { calColor } from './Calendar';
 import { account, api, dismissFailure, signIn, signOut, syncNow, unsyncedLocalCount, useSync } from '../data/sync';
 
 export function Settings() {
@@ -11,6 +13,7 @@ export function Settings() {
       <header className="page-head"><h1>Settings</h1></header>
       <SyncCard />
       <RemindersCard />
+      <CalendarsCard />
       <AssistantCard />
       <PrefsCard tz={data.tz} />
       <BackupCard />
@@ -136,6 +139,86 @@ function RemindersCard() {
         </>
       )}
       {err && <div className="notice" role="alert">{err}</div>}
+    </div>
+  );
+}
+
+function CalendarsCard() {
+  useSync();
+  const token = account.token;
+  const [cals, setCals] = useState<Calendar[]>([]);
+  const [feed, setFeed] = useState(false);
+  const [fresh, setFresh] = useState('');
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => { if (token) api('/api/calendars').then((r) => { setCals(r.calendars); setFeed(r.feed); }).catch(() => {}); }, [token]);
+  useEffect(() => { if (location.hash === '#calendars') document.getElementById('calendars')?.scrollIntoView(); }, []);
+  const call = async (path: string, method: string, body?: object) => {
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await api(`/api/calendars${path}`, { method, body: body && JSON.stringify(body) });
+      if (r.calendars) setCals(r.calendars);
+      return r;
+    } catch (e) { setErr((e as Error).message === 'Failed to fetch' ? 'You’re offline. Try again when you’re connected.' : (e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card" id="calendars">
+      <h2>Calendars</h2>
+      {!token ? <p className="muted">Sign in to sync above first, then add your calendars here.</p> : (
+        <>
+          <p className="muted small">See your Google, Outlook or iCloud events next to your tasks. Margin can read them but not change them, and checks for updates every 15 minutes.</p>
+          {cals.length > 0 && (
+            <ul className="tasks">
+              {cals.map((c) => (
+                <li key={c.id} className="task" style={{ alignItems: 'center' }}>
+                  <label className="body cal-toggle" style={calColor(c.color)}>
+                    <input type="checkbox" checked={!c.hidden} onChange={async (e) => {
+                      const hidden = !e.target.checked;
+                      const set = (h: boolean) => setCals((l) => l.map((x) => (x.id === c.id ? { ...x, hidden: h } : x)));
+                      set(hidden);
+                      if (!(await call(`/${c.id}`, 'PUT', { hidden }))) set(!hidden);
+                    }} aria-label={`Show ${c.name}`} />
+                    <span><span className="title">{c.name}</span><span className="meta">{c.error ? <span className="late">{c.error} Showing the last copy.</span> : `${c.host}${c.fetchedAt ? ` · updated ${new Date(c.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`}</span></span>
+                  </label>
+                  <button className="btn danger" disabled={busy} aria-label={`Remove ${c.name}`} onClick={() => confirm(`Remove “${c.name}” from Margin? The calendar itself isn’t changed.`) && call(`/${c.id}`, 'DELETE')}>Remove</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <label htmlFor="c-url">Calendar link</label>
+          <div className="row">
+            <input id="c-url" type="url" inputMode="url" autoComplete="off" placeholder="https://…/basic.ics" value={url} onChange={(e) => setUrl(e.target.value)} style={{ flex: 1, minWidth: 160 }} />
+            <button className="btn primary" disabled={busy || !url.trim()} onClick={async () => { if (await call('', 'POST', { url })) { setUrl(''); toast('Calendar added'); } }}>{busy ? 'Checking…' : 'Add'}</button>
+          </div>
+          {err && <div className="notice" role="alert">{err}</div>}
+          <details className="small">
+            <summary>Where do I find the link?</summary>
+            <ul className="muted">
+              <li><strong>Google</strong> (on a computer, at calendar.google.com): Settings → choose your calendar on the left → Integrate calendar → copy <em>Secret address in iCal format</em>.</li>
+              <li><strong>Outlook</strong> (web): Settings → Calendar → Shared calendars → Publish a calendar → copy the ICS link.</li>
+              <li><strong>iCloud</strong>: share the calendar as a Public Calendar and copy the link.</li>
+            </ul>
+            <p className="muted">Treat the link like a password: anyone who has it can read that calendar. Margin keeps it on your server only.</p>
+          </details>
+          {cals.length > 0 && <button className="btn" disabled={busy} onClick={async () => { if (await call('/refresh', 'POST')) toast('Calendars checked'); }}>Check for updates now</button>}
+
+          <h3 className="group-title">Show Margin tasks in another calendar</h3>
+          <p className="muted small">Creates a private link to your scheduled tasks. Google can take up to a day to pick up changes, so rely on Margin for anything soon.</p>
+          {fresh && (
+            <>
+              <div className="notice info">Copy this now; it won’t be shown again. In Google Calendar on a computer: Other calendars → + → From URL.</div>
+              <div className="code" data-testid="feed-url">{fresh}</div>
+            </>
+          )}
+          <div className="row" style={{ marginTop: 6 }}>
+            {fresh && <button className="btn" onClick={() => navigator.clipboard.writeText(fresh).then(() => toast('Copied'))}>Copy link</button>}
+            {!fresh && <button className="btn" disabled={busy} onClick={async () => { if (feed && !confirm('Make a new link? The old one stops working.')) return; const r = await call('/feed', 'POST'); if (r) { setFresh(r.url); setFeed(true); } }}>{feed ? 'Replace link' : 'Create link'}</button>}
+            {feed && <button className="btn danger" disabled={busy} onClick={async () => { if (await call('/feed/current', 'DELETE')) { setFeed(false); setFresh(''); toast('Link turned off'); } }}>Turn off</button>}
+          </div>
+        </>
+      )}
     </div>
   );
 }

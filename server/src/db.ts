@@ -28,6 +28,12 @@ const MIGRATIONS: string[] = [
    CREATE TABLE push_log (
      sub_id TEXT NOT NULL REFERENCES push_subs(id) ON DELETE CASCADE, key TEXT NOT NULL,
      attempts INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (sub_id, key));`,
+  `CREATE TABLE calendars (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, color INTEGER NOT NULL DEFAULT 0,
+     url TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, fetched_at TEXT, error TEXT, hash TEXT);
+   CREATE TABLE cal_events (
+     calendar_id TEXT NOT NULL REFERENCES calendars(id) ON DELETE CASCADE, start INTEGER NOT NULL, end INTEGER NOT NULL, data TEXT NOT NULL);
+   CREATE INDEX cal_events_range ON cal_events(calendar_id, start);`,
 ];
 
 export function openDb(file: string): DB {

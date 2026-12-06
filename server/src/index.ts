@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db';
 import { createApp } from './app';
 import { createPush } from './push';
+import { createCalendar } from './calendar';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.MARGIN_DATA_DIR || path.resolve(here, '../../data');
@@ -14,10 +15,12 @@ const webDir = process.env.MARGIN_WEB_DIR || path.resolve(here, '../../web/dist'
 const port = Number(process.env.PORT || 8787);
 const publicUrl = process.env.MARGIN_PUBLIC_URL?.replace(/\/$/, '');
 const push = createPush(db, { publicUrl });
+const calendar = createCalendar(db, { publicUrl });
 const app = createApp({
   db,
   webDir,
   push,
+  calendar,
   publicUrl,
   allowSignup: process.env.MARGIN_ALLOW_SIGNUP === '1',
 });
@@ -40,6 +43,7 @@ if (hours > 0) {
 }
 
 push.start();
+calendar.start();
 app.listen(port, () => {
   console.log(`[margin] listening on http://localhost:${port}`);
   console.log(`[margin] data in ${dataDir}`);

@@ -11,6 +11,7 @@ import { useSelection } from './ui/tasks';
 import { Browse, Completed, Inbox, NotesIndex, ProjectPage, Projects, Search, Today, Trash, Upcoming } from './views/Lists';
 import { NoteEditor } from './views/NoteEditor';
 import { Settings } from './views/Settings';
+import { CalendarPage } from './views/Calendar';
 
 export function App() {
   const data = useData();
@@ -58,6 +59,7 @@ export function App() {
         <NavLink className="nav-item" to="/inbox"><I.inbox /> Inbox <span className="count">{inboxView(open).length || ''}</span></NavLink>
         <NavLink className="nav-item" to="/" end><I.today /> Today <span className="count">{todayCount || ''}</span></NavLink>
         <NavLink className="nav-item" to="/upcoming"><I.upcoming /> Upcoming</NavLink>
+        <NavLink className="nav-item" to="/calendar"><I.calendar /> Calendar</NavLink>
         <NavLink className="nav-item" to="/notes"><I.notes /> Notes</NavLink>
         <div className="nav-section">Projects</div>
         {data.projects.filter((p) => !p.deletedAt && !p.archived).sort((a, b) => a.order - b.order).map((p) => (
@@ -72,13 +74,14 @@ export function App() {
         <NavLink to="/settings" className="nav-item small muted" aria-label={`Sync status: ${syncText(sync.state)}`}><span className={`sync-dot ${sync.state}`} /> {syncText(sync.state)}</NavLink>
       </nav>
 
-      <main className="main" id="main">
+      <main className={`main${loc.pathname === '/calendar' ? ' full' : ''}`} id="main">
         {sync.state === 'signed-out' && <div className="notice" style={{ marginTop: 12 }}>{sync.message} <NavLink to="/settings">Sign in</NavLink></div>}
         <Routes>
           <Route path="/" element={<Today />} />
           <Route path="/share" element={<Today />} />
           <Route path="/inbox" element={<Inbox />} />
           <Route path="/upcoming" element={<Upcoming />} />
+          <Route path="/calendar" element={<CalendarPage />} />
           <Route path="/notes" element={<NotesIndex />} />
           <Route path="/notes/:id" element={<NoteEditor projects={data.projects} />} />
           <Route path="/projects" element={<Projects />} />
@@ -96,12 +99,13 @@ export function App() {
         {sel.id && <TaskDetail key={sel.id} id={sel.id} onClose={sel.close} projects={data.projects} />}
       </aside>
 
-      {!loc.pathname.startsWith('/notes/') && (
+      {!loc.pathname.startsWith('/notes/') && loc.pathname !== '/calendar' && (
         <button className="fab" onClick={() => setCapture({ mode: 'task' })} aria-label="Capture a task or note"><I.plus width={26} height={26} /></button>
       )}
       <nav className="bottom-nav" aria-label="Main">
         <NavLink to="/" end><I.today />Today</NavLink>
         <NavLink to="/upcoming"><I.upcoming />Upcoming</NavLink>
+        <NavLink to="/calendar"><I.calendar />Calendar</NavLink>
         <NavLink to="/notes"><I.notes />Notes</NavLink>
         <NavLink to="/browse"><I.browse />Browse</NavLink>
       </nav>
