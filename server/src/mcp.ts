@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
-  addDays, backlinksTo, blockMarkdown, plainText, describeRecurrence, eventItems, filterTasks, fromMin, describeQuery, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
+  addDays, backlinksTo, blockMarkdown, plainText, describeRecurrence, eventItems, filterTasks, fromMin, describeHabit, describeQuery, doneDates, formatDuration, habitDayId, habitDue, habitStreak, habitWeek, isActive, reviewMarkdown, weekStart, weekSummary, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
   todayView, uid, upcomingView, type Note, type Op, type Project, type Task,
 } from '@margin/shared';
 import { allRecords, applyOps, ftsSearch, getRecord, type DB } from './db';
@@ -270,6 +270,35 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     const plan = planTemplate(t, { projectId, start, tz: user.tz, uid, existing: projects().get(projectId)?.sections || [] });
     run([newOp('put', { kind: 'project', id: projectId, fields: { sections: plan.sections, ...(a.new_project ? { name: a.new_project, layout: t.layout ?? null } : {}) } }), ...plan.tasks.map((x) => newOp('put', { kind: 'task', id: x.id, fields: x.fields as Record<string, unknown> }))]);
     return text(`Created ${plan.tasks.length} tasks in ${a.new_project || a.project}, starting ${start}.`);
+  });
+
+  server.registerTool('list_habits', { title: 'List habits', description: 'The user’s habits: how often, whether today is done, this week’s count and the streak.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () => {
+    const t0 = today();
+    const done = doneDates(allRecords(db, user.id, 'habitDay'));
+    return text(allRecords(db, user.id, 'habit').filter(isActive).sort((a, b) => a.order - b.order).map((h) => {
+      const d = done.get(h.id), w = habitWeek(h, d, t0), s = habitStreak(h, d, t0);
+      return `${h.name} · ${describeHabit(h)} · ${d?.has(t0) ? 'done today' : habitDue(h, d, t0) ? 'still to do today' : 'not needed today'} · ${w.done} of ${w.target} this week · streak ${s.count} ${s.unit}${s.count === 1 ? '' : 's'}`;
+    }).join('\n') || 'No habits yet.');
+  });
+
+  server.registerTool('mark_habit', {
+    title: 'Tick a habit', description: 'Mark a habit done (or not done) on a day.',
+    inputSchema: { habit: z.string(), date: z.string().optional().describe('YYYY-MM-DD, default today; not in the future'), done: z.boolean().default(true) },
+  }, async (a) => {
+    const date = a.date || today();
+    if (!isValidDate(date) || date > today()) return fail('date must be YYYY-MM-DD and not in the future');
+    const h = byName(allRecords(db, user.id, 'habit').filter((x) => !x.archived), a.habit, 'habit');
+    run([newOp('put', { kind: 'habitDay', id: habitDayId(h.id, date), fields: { habitId: h.id, date, done: a.done } })]);
+    return text(`${h.name}: ${a.done ? 'done' : 'not done'} on ${date}.`);
+  });
+
+  server.registerTool('week_summary', {
+    title: 'Week summary', description: 'Finished tasks, focus time and habits for a Monday-to-Sunday week. Useful for a weekly review.',
+    inputSchema: { date: z.string().optional().describe('Any day in the week, YYYY-MM-DD (default this week)') }, annotations: { readOnlyHint: true },
+  }, async ({ date }) => {
+    if (date && !isValidDate(date)) return fail('date must be YYYY-MM-DD');
+    const s = weekSummary({ tasks: allRecords(db, user.id, 'task'), habits: allRecords(db, user.id, 'habit'), habitDays: allRecords(db, user.id, 'habitDay'), focus: allRecords(db, user.id, 'focus') }, weekStart(date || today()), user.tz);
+    return text(`Week ${s.from} to ${s.to}\nFocus by day (Mon to Sun): ${s.focus.map((m) => (m ? formatDuration(m) : '0')).join(', ')}\n${reviewMarkdown(s, [...projects().values()])}`);
   });
 
   server.registerTool('create_project', { title: 'Create project', description: 'Create a project.', inputSchema: { name: z.string().min(1) } }, async ({ name }) => {

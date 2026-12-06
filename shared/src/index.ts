@@ -12,3 +12,4 @@ export * from './filters';
 export * from './templates';
 export * from './inline';
 export * from './links';
+export * from './routines';

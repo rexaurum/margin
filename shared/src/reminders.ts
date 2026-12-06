@@ -15,7 +15,7 @@ export function effectiveReminders(t: Task): Reminder[] {
 /** how late a reminder may still be delivered (server restart, phone offline) */
 export const REMINDER_GRACE_MS = 6 * 3600_000;
 /** a change saved this long after the reminder time means the slot was already past */
-const EDIT_SLACK_MS = 2 * 60_000;
+export const EDIT_SLACK_MS = 2 * 60_000;
 
 export interface DueReminder { key: string; at: number }
 

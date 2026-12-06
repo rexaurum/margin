@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { blocksToMarkdown, newOp, type AnyRecord, type Filter, type Kind, type Note, type Project, type Task, type Template } from '@margin/shared';
+import { blocksToMarkdown, COLLECTIONS, KINDS, newOp, type AnyRecord, type Kind, type RecordOf } from '@margin/shared';
 import { dispatch, mem, settings, toast, useData } from '../data/store';
 import { disablePush, enablePush, pushState, testPush } from '../data/push';
 import type { Calendar } from '../data/calendar';
@@ -302,16 +302,16 @@ function download(name: string, text: string, type: string) {
 }
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
-interface Archive { tasks: Task[]; notes: Note[]; projects: Project[]; filters: Filter[]; templates: Template[] }
+type Archive = { [K in Kind]: RecordOf<K>[] };
 
 function BackupCard() {
   const [preview, setPreview] = useState<Archive | null>(null);
   const [mode, setMode] = useState<'skip' | 'replace'>('skip');
   const stamp = new Date().toISOString().slice(0, 10);
-  const all = () => ({ tasks: [...mem.tasks.values()], notes: [...mem.notes.values()], projects: [...mem.projects.values()], filters: [...mem.filters.values()], templates: [...mem.templates.values()] });
+  const all = () => Object.fromEntries(KINDS.map((k) => [COLLECTIONS[k], [...mem.map(k).values()]])) as Record<string, AnyRecord[]>;
   const exportJson = () => download(`margin-${stamp}.json`, JSON.stringify({ format: 'margin-archive', version: 1, exportedAt: new Date().toISOString(), ...all() }, null, 1), 'application/json');
   const exportCsv = () => {
-    const { tasks, projects } = all();
+    const tasks = [...mem.tasks.values()], projects = [...mem.projects.values()];
     const pm = new Map(projects.map((p) => [p.id, p.name]));
     const rows = [['id', 'title', 'project', 'date', 'time', 'duration_min', 'deadline', 'priority', 'labels', 'completed_at', 'repeats', 'source_note', 'source_line']];
     for (const t of tasks.filter((x) => !x.deletedAt)) rows.push([t.id, t.title, t.projectId ? pm.get(t.projectId) ?? '' : 'Inbox', t.date ?? '', t.time ?? '', String(t.durationMin ?? ''), t.deadline ?? '', `p${t.priority}`, t.labels.join(' '), t.completedAt ?? '', t.recurrence?.text ?? '', t.source?.noteTitle ?? '', t.source?.excerpt ?? '']);
@@ -328,17 +328,13 @@ function BackupCard() {
       dispatch(newOp('put', { kind, id: r.id, fields }));
       n++;
     };
-    preview.projects.forEach((p) => put('project', p));
-    preview.notes.forEach((x) => put('note', x));
-    preview.tasks.forEach((t) => put('task', t));
-    preview.filters.forEach((f) => put('filter', f));
-    preview.templates.forEach((x) => put('template', x));
+    for (const k of KINDS) (preview[k] as AnyRecord[]).forEach((r) => put(k, r));
     toast(`Restored ${n} item${n === 1 ? '' : 's'}`);
     setPreview(null);
   };
   const counts = (d: Archive) => {
-    const ex = (k: Kind, xs: { id: string }[]) => xs.filter((x) => mem.get(k, x.id)).length;
-    return { t: d.tasks.length, n: d.notes.length, p: d.projects.length, clash: ex('task', d.tasks) + ex('note', d.notes) + ex('project', d.projects) + ex('filter', d.filters) + ex('template', d.templates), done: d.tasks.filter((t) => t.completedAt).length, links: d.tasks.filter((t) => t.source).length, rec: d.tasks.filter((t) => t.recurrence).length };
+    const clash = KINDS.reduce((n, k) => n + (d[k] as AnyRecord[]).filter((x) => mem.get(k, x.id)).length, 0);
+    return { t: d.task.length, n: d.note.length, p: d.project.length, clash, done: d.task.filter((t) => t.completedAt).length, links: d.task.filter((t) => t.source).length, rec: d.task.filter((t) => t.recurrence).length };
   };
   return (
     <div className="card">
@@ -357,12 +353,12 @@ function BackupCard() {
         try {
           const j = JSON.parse(await f.text());
           if (j.format !== 'margin-archive') throw new Error('not a Margin archive');
-          setPreview({ tasks: j.tasks || [], notes: j.notes || [], projects: j.projects || [], filters: j.filters || [], templates: j.templates || [] });
+          setPreview(Object.fromEntries(KINDS.map((k) => [k, Array.isArray(j[COLLECTIONS[k]]) ? j[COLLECTIONS[k]] : []])) as unknown as Archive);
         } catch (err) { toast(`Couldn’t read that file: ${(err as Error).message}`); }
       }} />
       {preview && (() => { const c = counts(preview); return (
         <div className="notice info" style={{ marginTop: 10 }}>
-          <div>Archive contains {c.t} tasks ({c.done} completed, {c.rec} repeating, {c.links} linked to notes), {c.n} notes, {c.p} projects, {preview.filters.length} filters and {preview.templates.length} templates.</div>
+          <div>Archive contains {c.t} tasks ({c.done} completed, {c.rec} repeating, {c.links} linked to notes), {c.n} notes, {c.p} projects, {preview.filter.length} filters, {preview.template.length} templates and {preview.habit.length} habits.</div>
           {c.clash > 0 && (
             <div style={{ marginTop: 6 }}>{c.clash} already exist here:
               <label style={{ display: 'inline', marginLeft: 8 }}><input type="radio" checked={mode === 'skip'} onChange={() => setMode('skip')} /> keep mine</label>

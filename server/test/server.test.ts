@@ -108,6 +108,19 @@ describe('server', () => {
       expect(hits).toEqual([]); // filters and templates aren't search results
     });
 
+    it('lists and ticks habits, and sums up a week', async () => {
+      const call = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })) as any).content[0].text as string;
+      await request(app).post('/api/sync/push').set({ Authorization: `Bearer ${token}` }).send({ ops: [
+        { t: 'put', kind: 'habit', id: 'h1', opId: 'hb1', at: at(), fields: { name: 'Read' } },
+        { t: 'put', kind: 'focus', id: 'f1', opId: 'hb2', at: at(), fields: { date: '2026-12-02', minutes: 50 } },
+      ] });
+      expect(await call('list_habits', {})).toContain('Read · Every day · still to do today');
+      expect(await call('mark_habit', { habit: 'read' })).toContain('Read: done');
+      expect(await call('list_habits', {})).toContain('done today');
+      expect(await call('mark_habit', { habit: 'read', date: '2999-01-01' })).toContain('not in the future');
+      expect(await call('week_summary', { date: '2026-12-04' })).toMatch(/Week 2026-11-30 to 2026-12-06\nFocus by day .*: 0, 0, 50 min/);
+    });
+
     it('adds subtasks under a task', async () => {
       const call = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })) as any).content[0].text as string;
       const idOf = (s: string) => s.match(/id:(\S+)/)![1];

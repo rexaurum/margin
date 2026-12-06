@@ -9,7 +9,7 @@ function show(d, extra) {
     icon: '/icon-192.png',
     badge: '/favicon.png',
     data: d,
-    actions: d.act ? [{ action: 'done', title: 'Done' }, { action: 'snooze', title: 'Snooze 10 min' }] : [],
+    actions: d.act ? [{ action: 'done', title: 'Done' }, { action: 'snooze', title: 'Snooze 10 min' }].filter((a) => !d.actions || d.actions.includes(a.action)) : [],
     ...extra,
   });
 }
@@ -17,6 +17,8 @@ function show(d, extra) {
 self.addEventListener('push', (e) => {
   let d;
   try { d = e.data.json(); } catch { d = null; }
+  // the open app already chimes when a focus session ends
+  if (d && d.tag === 'margin-focus') return e.waitUntil(windows().then((w) => (w.some((c) => c.visibilityState === 'visible') ? undefined : show(d))));
   e.waitUntil(show(d || { title: 'Margin reminder', body: 'Open Margin to see it.', tag: 'margin', url: '/' }));
 });
 

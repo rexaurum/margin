@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { dueReminders, inboxView, reminderBody, todayView, type Project } from '@margin/shared';
+import { doneDates, dueHabitReminder, dueReminders, inboxView, reminderBody, todayView, type Project } from '@margin/shared';
 import { dismissToast, settings, toast, useData, useToasts } from './data/store';
 import { syncNow, useSync } from './data/sync';
 import { pushActive } from './data/push';
@@ -14,6 +14,10 @@ import { Settings } from './views/Settings';
 import { ProjectPage } from './views/Project';
 import { FilterPage, FiltersPage, NewFilter, useFilterData } from './views/Filters';
 import { TemplatePage, TemplatesPage } from './views/Templates';
+import { FocusBar, FocusPage } from './views/Focus';
+import { HabitPage, HabitsPage } from './views/Habits';
+import { ReviewPage } from './views/Review';
+import { useFocusClock } from './data/focus';
 import { CalendarPage } from './views/Calendar';
 
 export function App() {
@@ -51,6 +55,7 @@ export function App() {
 
   useReminders();
   usePushMessages();
+  useFocusClock();
 
   return (
     <div className={`app${sel.id ? ' with-detail' : ''}`}>
@@ -64,6 +69,9 @@ export function App() {
         <NavLink className="nav-item" to="/upcoming"><I.upcoming /> Upcoming</NavLink>
         <NavLink className="nav-item" to="/calendar"><I.calendar /> Calendar</NavLink>
         <NavLink className="nav-item" to="/notes"><I.notes /> Notes</NavLink>
+        <NavLink className="nav-item" to="/habits"><I.habit /> Habits</NavLink>
+        <NavLink className="nav-item" to="/focus"><I.focus /> Focus</NavLink>
+        <NavLink className="nav-item" to="/review"><I.review /> Weekly review</NavLink>
         <div className="nav-section">Projects</div>
         {data.projects.filter((p) => !p.deletedAt && !p.archived).sort((a, b) => a.order - b.order).map((p) => (
           <NavLink key={p.id} className="nav-item" to={`/projects/${p.id}`}># {p.name}</NavLink>
@@ -81,6 +89,7 @@ export function App() {
 
       <main className={`main${loc.pathname === '/calendar' ? ' full' : ''}`} id="main">
         {sync.state === 'signed-out' && <div className="notice" style={{ marginTop: 12 }}>{sync.message} <NavLink to="/settings">Sign in</NavLink></div>}
+        <FocusBar />
         <Routes>
           <Route path="/" element={<Today />} />
           <Route path="/share" element={<Today />} />
@@ -96,6 +105,10 @@ export function App() {
           <Route path="/filters/:id" element={<FilterPage />} />
           <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/templates/:id" element={<TemplatePage />} />
+          <Route path="/habits" element={<HabitsPage />} />
+          <Route path="/habits/:id" element={<HabitPage />} />
+          <Route path="/focus" element={<FocusPage />} />
+          <Route path="/review" element={<ReviewPage />} />
           <Route path="/search" element={<Search />} />
           <Route path="/browse" element={<Browse />} />
           <Route path="/completed" element={<Completed />} />
@@ -163,7 +176,7 @@ function Toasts() {
 // Reminders while Margin is open, for devices without background push (or
 // offline). Fired keys are remembered so a reload never repeats an alert.
 function useReminders() {
-  const { tasks, projects } = useData();
+  const { tasks, projects, habits, habitDays } = useData();
   useEffect(() => {
     const check = () => {
       if (pushActive() && navigator.onLine) return; // the server sends these
@@ -178,12 +191,19 @@ function useReminders() {
           notify(t.title, reminderBody(t, now, settings.tz), key, `/?task=${encodeURIComponent(t.id)}`);
         }
       }
+      const done = doneDates(habitDays);
+      for (const h of habits) {
+        const due = dueHabitReminder(h, done.get(h.id), now, settings.tz);
+        if (!due || fired.has(due.key)) continue;
+        fired.add(due.key);
+        notify(h.name, 'Habit for today', due.key, '/habits');
+      }
       localStorage.setItem('margin.fired', JSON.stringify([...fired].slice(-500)));
     };
     check();
     const i = setInterval(check, 30000);
     return () => clearInterval(i);
-  }, [tasks, projects]);
+  }, [tasks, projects, habits, habitDays]);
 }
 
 async function notify(title: string, body: string, tag: string, url: string) {

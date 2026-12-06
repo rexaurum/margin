@@ -3,7 +3,10 @@
 
 export type ID = string;
 export type Priority = 1 | 2 | 3 | 4; // 1 = highest (p1)
-export type Kind = 'task' | 'note' | 'project' | 'filter' | 'template';
+export type Kind = 'task' | 'note' | 'project' | 'filter' | 'template' | 'habit' | 'habitDay' | 'focus';
+/** every record type and its name in exports; focus comes before tasks because it adds time to them */
+export const COLLECTIONS: { [K in Kind]: string } = { project: 'projects', note: 'notes', focus: 'focus', task: 'tasks', filter: 'filters', template: 'templates', habit: 'habits', habitDay: 'habitDays' };
+export const KINDS = Object.keys(COLLECTIONS) as Kind[];
 
 export interface BaseRecord {
   id: ID;
@@ -142,7 +145,24 @@ export interface TemplateTask {
 }
 export interface Template extends BaseRecord { name: string; sections: Section[]; tasks: TemplateTask[]; layout?: Project['layout']; order: number }
 
-export interface Records { task: Task; note: Note; project: Project; filter: Filter; template: Template }
+export interface Habit extends BaseRecord {
+  name: string;
+  /** weekdays it's meant for, 0 = Sunday; ignored when timesPerWeek is set */
+  days: number[];
+  /** "3 times a week, any days" */
+  timesPerWeek?: number | null;
+  /** remind at this local time if it isn't done yet */
+  time?: string | null;
+  archived?: boolean;
+  order: number;
+}
+/** one habit on one day; the id is `habitId@date`, so two devices can't double it */
+export interface HabitDay extends BaseRecord { habitId: ID; date: string; done: boolean }
+
+/** time spent, from the focus timer or a task's own timer */
+export interface FocusSession extends BaseRecord { taskId?: ID | null; title?: string; date: string; startedAt: string; minutes: number }
+
+export interface Records { task: Task; note: Note; project: Project; filter: Filter; template: Template; habit: Habit; habitDay: HabitDay; focus: FocusSession }
 export type AnyRecord = Records[Kind];
 export type RecordOf<K extends Kind> = Records[K];
 
