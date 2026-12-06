@@ -1,3 +1,4 @@
+import { conflictId } from './ops';
 import type { Block } from './types';
 
 const same = (a?: Block, b?: Block) =>
@@ -35,7 +36,7 @@ export function mergeBlocks(base: Block[] | null | undefined, ours: Block[], the
       // both changed: keep theirs, preserve ours beside it
       result.push(t);
       if (o.text !== t.text || o.type !== t.type) {
-        result.push({ ...o, id: `${o.id}~c`, taskId: null, conflictOf: t.id });
+        result.push({ ...o, id: conflictId(o.id, o), taskId: null, conflictOf: t.id });
         conflicts++;
       } else {
         // only check-state/link differ: prefer the checked/linked state

@@ -39,6 +39,8 @@ export function NoteEditor({ projects }: { projects: Project[] }) {
 
   const [draft, setDraftState] = useState<Draft | null>(note ? { title: note.title, blocks: note.blocks } : null);
   const draftRef = useRef(draft);
+  /** the version the draft was typed on top of; saving sends only what changed since then */
+  const base = useRef(draft);
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [saving, setSaving] = useState(false);
@@ -69,7 +71,8 @@ export function NoteEditor({ projects }: { projects: Project[] }) {
     const cur = getNote(id);
     const d = draftRef.current;
     if (cur && d && dirty.current) {
-      const patch = diffNote(cur, d);
+      const patch = diffNote(base.current ?? cur, d);
+      base.current = d;
       dirty.current = false;
       if (patch) dispatch(newOp('patchNote', { noteId: id, ...patch }));
     }
@@ -80,6 +83,7 @@ export function NoteEditor({ projects }: { projects: Project[] }) {
   useEffect(() => {
     if (note && !dirty.current) {
       const d = { title: note.title, blocks: note.blocks };
+      base.current = d;
       draftRef.current = d;
       setDraftState(d);
     }

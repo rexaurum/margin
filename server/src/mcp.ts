@@ -134,8 +134,8 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     let head = '';
     if (view === 'today') {
       const v = todayView(tasks, t0, undefined, user.tz);
-      list = [...v.overdue, ...v.due];
-      head = `Today ${t0}: ${v.overdue.length} overdue, ${v.due.length} due`;
+      list = [...v.overdue, ...v.missed, ...v.due];
+      head = `Today ${t0}: ${v.overdue.length} overdue, ${v.due.length} due${v.missed.length ? `, ${v.missed.length} planned for later but past the deadline` : ''}`;
     } else if (view === 'inbox') list = inboxView(tasks);
     else if (view === 'upcoming') list = upcomingView(tasks, t0).days.flatMap((d) => d.tasks);
     else if (view === 'project') {

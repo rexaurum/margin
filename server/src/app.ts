@@ -7,11 +7,12 @@ import { allRecords, applyOps, currentSeq, pull, type DB } from './db';
 import { hashPassword, issueToken, rateLimit, requireAuth, verifyPassword, type AuthedRequest } from './auth';
 import { mcpHandler } from './mcp';
 import { createPush } from './push';
+import type { createBackup } from './backup';
 import { createCalendar } from './calendar';
 
-export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush>; calendar?: ReturnType<typeof createCalendar> }
+export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush>; calendar?: ReturnType<typeof createCalendar>; backup?: ReturnType<typeof createBackup> }
 
-export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }), calendar = createCalendar(db, { publicUrl }) }: AppOptions) {
+export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }), calendar = createCalendar(db, { publicUrl }), backup }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -33,6 +34,7 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
   const json = express.json({ limit: '10mb' });
   const authLimit = rateLimit(20, 10 * 60 * 1000);
   const auth = requireAuth(db);
+  const signedIn = requireAuth(db, ['session']); // a person, not a key: only they manage connections
   const userCount = () => (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
 
   app.get('/api/health', (_req, res) => res.json({ ok: true, rev: currentSeq(db) }));
@@ -105,22 +107,24 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
   app.use('/api/calendars', calendar.router);
 
   // --- tokens for assistants / API ----------------------------------------
-  app.get('/api/tokens', auth, (req, res) => {
+  app.get('/api/tokens', signedIn, (req, res) => {
     const u = (req as AuthedRequest).user;
     res.json({ tokens: db.prepare(`SELECT id, kind, name, created_at AS createdAt, last_used_at AS lastUsedAt FROM tokens WHERE user_id=? AND revoked_at IS NULL AND kind NOT IN ('session','feed') ORDER BY created_at DESC`).all(u.id) });
   });
-  app.post('/api/tokens', auth, json, (req, res) => {
+  app.post('/api/tokens', signedIn, json, (req, res) => {
     const u = (req as AuthedRequest).user;
     const kind = req.body?.kind === 'api' ? 'api' : 'mcp';
     const name = String(req.body?.name || 'Assistant').slice(0, 60);
     const { id, token } = issueToken(db, u.id, kind, name);
     res.json({ id, token, mcpUrl: `${base(req)}/mcp/${token}` });
   });
-  app.delete('/api/tokens/:id', auth, (req, res) => {
+  app.delete('/api/tokens/:id', signedIn, (req, res) => {
     const u = (req as AuthedRequest).user;
     db.prepare('UPDATE tokens SET revoked_at=? WHERE id=? AND user_id=?').run(new Date().toISOString(), req.params.id, u.id);
     res.json({ ok: true });
   });
+
+  app.get('/api/backup', signedIn, (_req, res) => (backup ? res.json(backup.status()) : res.status(404).json({ error: 'Backups are off' })));
 
   // --- export ---------------------------------------------------------------
   app.get('/api/export', auth, (req, res) => {

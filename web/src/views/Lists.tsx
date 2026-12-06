@@ -16,12 +16,12 @@ export function Today() {
   const v = useMemo(() => todayView(tasks, today, new Set(projects.filter((p) => p.archived).map((p) => p.id)), tz), [tasks, projects, today, tz]);
   const pm = pmapOf(projects);
   const dt = toDate(today);
-  const clear = !v.overdue.length && !v.due.length;
+  const clear = !v.overdue.length && !v.due.length && !v.missed.length;
   return (
     <div className="page">
       <header className="page-head">
         <h1>{WEEKDAYS[dt.getUTCDay()]}</h1>
-        <div className="sub">{dt.getUTCDate()} {MONTHS[dt.getUTCMonth()]}{!clear ? ` · ${v.overdue.length + v.due.length} open` : ''}</div>
+        <div className="sub">{dt.getUTCDate()} {MONTHS[dt.getUTCMonth()]}{!clear ? ` · ${v.overdue.length + v.missed.length + v.due.length} open` : ''}</div>
         <span className="spacer" />
         <Link to="/search" className="icon-btn" aria-label="Search"><I.search /></Link>
       </header>
@@ -36,9 +36,17 @@ export function Today() {
           )} />
         </section>
       )}
+      {v.missed.length > 0 && (
+        <section aria-labelledby="h-missed">
+          <h2 className="group-title overdue" id="h-missed">Past the deadline · {v.missed.length}</h2>
+          <TaskList tasks={v.missed} today={today} projects={pm} action={(t) => (
+            <button className="btn row-act" aria-label={`Move “${t.title}” to today`} onClick={() => actions.reschedule([t.id], today, 'today')}>Today</button>
+          )} />
+        </section>
+      )}
       {v.due.length > 0 && (
         <section aria-labelledby="h-today">
-          {v.overdue.length > 0 && <h2 className="group-title" id="h-today">Today · {v.due.length}</h2>}
+          {(v.overdue.length > 0 || v.missed.length > 0) && <h2 className="group-title" id="h-today">Today · {v.due.length}</h2>}
           <TaskList tasks={v.due} today={today} projects={pm} />
         </section>
       )}
