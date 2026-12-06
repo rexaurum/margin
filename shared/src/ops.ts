@@ -7,7 +7,7 @@ import { plainText } from './inline';
 import { mergeBlocks } from './merge';
 import { nextAfterCompletion } from './recurrence';
 import { normalizeQuery } from './filters';
-import type { AnyRecord, Block, Filter, FocusSession, Habit, HabitDay, Kind, Note, NotePatch, Op, Project, Store, Task, Template } from './types';
+import type { AnyRecord, Block, Filter, FocusSession, Group, Habit, HabitDay, Kind, Note, NotePatch, Op, Project, Store, Task, Template } from './types';
 
 export function uid(prefix = ''): string {
   const r = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -115,6 +115,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
       else if (op.kind === 'filter') next = blankFilter(op.id, at, fields as Partial<Filter>);
       else if (op.kind === 'template') next = blankTemplate(op.id, at, fields as Partial<Template>);
       else if (op.kind === 'habit') next = blankHabit(op.id, at, fields as Partial<Habit>);
+      else if (op.kind === 'group') next = { id: op.id, name: 'Group', order: Date.parse(at) || 0, createdAt: at, updatedAt: at, deletedAt: null, ...fields } as Group;
       else if (op.kind === 'habitDay') next = { id: op.id, createdAt: at, updatedAt: at, deletedAt: null, done: false, ...fields } as HabitDay;
       else if (op.kind === 'focus') next = { id: op.id, createdAt: at, updatedAt: at, deletedAt: null, minutes: 0, startedAt: at, ...fields } as FocusSession;
       else next = blankProject(op.id, at, fields as Partial<Project>);

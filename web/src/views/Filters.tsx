@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { describeQuery, EMPTY_QUERY, filterTasks, groupTasks, normalizeQuery, WHEN_LABELS, type FilterQuery, type Priority, type Task } from '@margin/shared';
+import { describeQuery, EMPTY_QUERY, expandGroups, filterTasks, groupTasks, liveGroups, normalizeQuery, WHEN_LABELS, type FilterQuery, type Priority, type Task } from '@margin/shared';
 import { actions, useData } from '../data/store';
 import { I } from '../ui/icons';
 import { Menu } from '../ui/Menu';
@@ -16,13 +16,13 @@ const STARTERS: { name: string; query: Partial<FilterQuery> }[] = [
 export function useFilterData() {
   const data = useData();
   const archived = useMemo(() => new Set(data.projects.filter((p) => p.archived).map((p) => p.id)), [data.projects]);
-  const run = (q: Partial<FilterQuery>) => filterTasks(data.tasks, q, data.today, archived);
+  const run = (q: Partial<FilterQuery>) => filterTasks(data.tasks, expandGroups(q, data.projects, data.groups), data.today, archived);
   const live = data.filters.filter((f) => !f.deletedAt).sort((a, b) => a.order - b.order);
   return { ...data, live, run };
 }
 
 export function FiltersPage() {
-  const { live, run, projects } = useFilterData();
+  const { live, run, projects, groups } = useFilterData();
   const nav = useNavigate();
   const unused = STARTERS.filter((s) => !live.some((f) => f.name === s.name));
   return (
@@ -31,7 +31,7 @@ export function FiltersPage() {
       <p className="muted small">A filter is a list that fills itself, such as “important tasks this week”.</p>
       <div className="browse">
         {live.map((f) => (
-          <Link key={f.id} to={`/filters/${f.id}`}><I.filter /><span>{f.name}<span className="muted small" style={{ display: 'block' }}>{describeQuery(f.query, projects)}</span></span><span className="muted small" style={{ marginLeft: 'auto' }}>{run(f.query).length}</span></Link>
+          <Link key={f.id} to={`/filters/${f.id}`}><I.filter /><span>{f.name}<span className="muted small" style={{ display: 'block' }}>{describeQuery(f.query, projects, groups)}</span></span><span className="muted small" style={{ marginLeft: 'auto' }}>{run(f.query).length}</span></Link>
         ))}
       </div>
       {unused.length > 0 && (
@@ -46,7 +46,7 @@ export function FiltersPage() {
 
 export function FilterPage() {
   const { id = '' } = useParams();
-  const { live, run, projects, today } = useFilterData();
+  const { live, run, projects, today, groups: allGroups } = useFilterData();
   const nav = useNavigate();
   const [editing, setEditing] = useState(false);
   const f = live.find((x) => x.id === id);
@@ -58,7 +58,7 @@ export function FilterPage() {
   const pm = new Map(projects.map((p) => [p.id, p]));
   // new tasks pick up what the filter fixes, so they stay in view
   const defaults: Partial<Task> = {
-    ...(q.projects.length === 1 && q.projects[0] !== 'inbox' ? { projectId: q.projects[0] } : {}), ...(q.labels.length ? { labels: [q.labels[0]] } : {}),
+    ...(q.projects.length === 1 && projects.some((p) => p.id === q.projects[0]) ? { projectId: q.projects[0] } : {}), ...(q.labels.length ? { labels: [q.labels[0]] } : {}),
     ...(['today', 'week', 'month', 'dated'].includes(q.when) ? { date: today } : {}), ...(q.priorities.length && !q.priorities.includes(4) ? { priority: Math.min(...q.priorities) as Priority } : {}),
   };
   return (
@@ -71,7 +71,7 @@ export function FilterPage() {
           <button className="danger" onClick={() => { actions.remove('filter', id, f.name); nav('/filters'); }}>Move to Trash</button>
         </Menu>
       </header>
-      <p className="muted small" style={{ marginTop: 0 }}>{describeQuery(q, projects)}</p>
+      <p className="muted small" style={{ marginTop: 0 }}>{describeQuery(q, projects, allGroups)}</p>
       <InlineAdd defaults={defaults} projects={projects} />
       {groups.map((g) => (
         <section key={g.key} aria-label={g.title || f.name}>
@@ -98,14 +98,14 @@ function Toggles<T extends string | number>({ label, options, value, onChange }:
 }
 
 function FilterEditor({ name: n0, query: q0, onSave, onCancel }: { name: string; query: FilterQuery; onSave: (name: string, q: FilterQuery) => void; onCancel: () => void }) {
-  const { tasks, projects, run, today } = useFilterData();
+  const { tasks, projects, run, today, groups: allGroups } = useFilterData();
   const [name, setName] = useState(n0);
   const [q, setQ] = useState(normalizeQuery(q0));
   const set = (f: Partial<FilterQuery>) => setQ({ ...q, ...f });
   const labels = useMemo(() => [...new Map([...tasks.filter((t) => !t.deletedAt).flatMap((t) => t.labels), ...q0.labels, ...q0.notLabels].map((l) => [l.toLowerCase(), l])).values()].sort((a, b) => a.localeCompare(b)), [tasks]);
   const list = run(q);
   const pm = new Map(projects.map((p) => [p.id, p]));
-  const summary = describeQuery(q, projects);
+  const summary = describeQuery(q, projects, allGroups);
   return (
     <div className="page filter-edit">
       <header className="page-head"><h1>{n0 ? 'Edit filter' : 'New filter'}</h1></header>
@@ -117,7 +117,7 @@ function FilterEditor({ name: n0, query: q0, onSave, onCancel }: { name: string;
         <select id="fl-dl" value={q.deadline} onChange={(e) => set({ deadline: e.target.value as FilterQuery['deadline'] })}><option value="any">Any or none</option><option value="week">Within 7 days, or missed</option><option value="set">Has a deadline</option></select>
       </div>
       <div className="field"><span className="label">Priority</span><Toggles label="Priority" options={[[1, 'P1'], [2, 'P2'], [3, 'P3'], [4, 'None']]} value={q.priorities} onChange={(priorities) => set({ priorities })} /></div>
-      <div className="field"><span className="label">Project</span><Toggles label="Project" options={[['inbox', 'Inbox'], ...projects.filter((p) => !p.deletedAt && (!p.archived || q.projects.includes(p.id))).sort((a, b) => a.order - b.order).map((p): [string, string] => [p.id, p.name])]} value={q.projects} onChange={(v) => set({ projects: v })} /></div>
+      <div className="field"><span className="label">Project</span><Toggles label="Project" options={[['inbox', 'Inbox'], ...liveGroups(allGroups).map((g): [string, string] => [`group:${g.id}`, `All of ${g.name}`]), ...projects.filter((p) => !p.deletedAt && (!p.archived || q.projects.includes(p.id))).sort((a, b) => a.order - b.order).map((p): [string, string] => [p.id, p.name])]} value={q.projects} onChange={(v) => set({ projects: v })} /></div>
       {labels.length > 0 && (
         <>
           <div className="field"><span className="label">Any of these labels</span><Toggles label="Any of these labels" options={labels.map((l): [string, string] => [l, `@${l}`])} value={q.labels} onChange={(v) => set({ labels: v, notLabels: q.notLabels.filter((x) => !v.includes(x)) })} /></div>

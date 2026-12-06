@@ -6,7 +6,7 @@ import { openDB, type IDBPDatabase } from 'idb';
 import { useSyncExternalStore } from 'react';
 import {
   applyOp, deviceTz, newOp, todayIn, uid,
-  habitDayId, instantToLocal, KINDS, planTemplate, type AnyRecord, type Filter, type FocusSession, type Habit, type HabitDay, type Kind, type Note, type Op, type Project, type RecordOf, type Store, type Task, type Template,
+  habitDayId, instantToLocal, KINDS, planTemplate, type AnyRecord, type Filter, type FocusSession, type Group, type Habit, type HabitDay, type Kind, type Note, type Op, type Project, type RecordOf, type Store, type Task, type Template,
 } from '@margin/shared';
 
 type Rec = AnyRecord;
@@ -20,10 +20,11 @@ class MemStore implements Store {
   habits = new Map<string, Habit>();
   habitDays = new Map<string, HabitDay>();
   focus = new Map<string, FocusSession>();
+  groups = new Map<string, Group>();
   touched = new Set<string>();
   /** undefined for a record type from a newer version of the app */
   map(kind: Kind): Map<string, Rec> {
-    return { task: this.tasks, note: this.notes, project: this.projects, filter: this.filters, template: this.templates, habit: this.habits, habitDay: this.habitDays, focus: this.focus }[kind] as Map<string, Rec>;
+    return { task: this.tasks, note: this.notes, project: this.projects, filter: this.filters, template: this.templates, habit: this.habits, habitDay: this.habitDays, focus: this.focus, group: this.groups }[kind] as Map<string, Rec>;
   }
   get<K extends Kind>(kind: K, id: string) {
     return this.map(kind).get(id) as RecordOf<K> | undefined;
@@ -248,6 +249,7 @@ export function useData() {
     habits: [...mem.habits.values()],
     habitDays: [...mem.habitDays.values()],
     focus: [...mem.focus.values()],
+    groups: [...mem.groups.values()],
     tz: settings.tz,
     today: todayIn(settings.tz),
   };
@@ -333,9 +335,9 @@ export const actions = {
   restore(kind: Kind, id: string) {
     dispatch(newOp('restore', { kind, id }));
   },
-  createProject(name: string) {
+  createProject(name: string, parentId: string | null = null) {
     const id = uid('p_');
-    dispatch(newOp('put', { kind: 'project', id, fields: { name } }));
+    dispatch(newOp('put', { kind: 'project', id, fields: { name, ...(parentId ? { parentId } : {}) } }));
     return id;
   },
   updateProject(id: string, fields: Partial<Project>, label?: string) {
@@ -347,8 +349,8 @@ export const actions = {
     if (label) toast(label, () => dispatch(newOp('put', { kind: 'project', id, fields: prev })));
   },
   /** create or change a filter, template or habit */
-  save<K extends 'filter' | 'template' | 'habit'>(kind: K, id: string | null, fields: Partial<RecordOf<K>>) {
-    const rid = id || uid({ filter: 'f_', template: 'm_', habit: 'h_' }[kind]);
+  save<K extends 'filter' | 'template' | 'habit' | 'group'>(kind: K, id: string | null, fields: Partial<RecordOf<K>>) {
+    const rid = id || uid({ filter: 'f_', template: 'm_', habit: 'h_', group: 'g_' }[kind]);
     dispatch(newOp('put', { kind, id: rid, fields: fields as Record<string, unknown> }));
     return rid;
   },

@@ -7,6 +7,7 @@ import {
 import { actions, dispatch, getTask, mem, settings, useVersion } from '../data/store';
 import { pushActive } from '../data/push';
 import { I } from './icons';
+import { ProjectOptions } from './projects';
 import { Check, TaskList, todayLocal } from './tasks';
 
 export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () => void; projects: Project[] }) {
@@ -87,7 +88,7 @@ export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () 
         <label htmlFor="f-proj">Project</label>
         <select id="f-proj" value={task.projectId ?? ''} onChange={(e) => set({ projectId: e.target.value || null }, 'Moved')}>
           <option value="">Inbox</option>
-          {projects.filter((p) => !p.deletedAt && !p.archived).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <ProjectOptions projects={projects} keep={task.projectId} />
         </select>
       </div>
       {!!(task.projectId && pmap.get(task.projectId)?.sections?.length) && (

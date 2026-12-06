@@ -477,3 +477,13 @@ a.btn { text-decoration: none; color: var(--ink); }
 .star[aria-pressed='true'] { color: var(--p1); } .star[aria-pressed='true'] svg { fill: currentColor; }
 .review-q { display: block; margin: 16px 0 6px; font-weight: 600; }
 .filter-edit textarea { width: 100%; border: 1px solid var(--divider); border-radius: 10px; background: var(--raised); padding: 10px 12px; resize: vertical; }
+
+/* ---- project groups --------------------------------------------------------- */
+.nav-item.inside { padding-left: 28px; }
+.nav-item.group { font-weight: 600; } .nav-item.group svg, .proj-head > button svg { transform: rotate(180deg); flex: none; } .nav-item.group[aria-expanded='true'] svg, .proj-head > button[aria-expanded='true'] svg { transform: rotate(-90deg); }
+.proj-row { display: flex; align-items: center; border-bottom: 1px solid var(--divider); }
+.browse .proj-row a { flex: 1; min-width: 0; border-bottom: 0; } .proj-row svg { flex: none; } .proj-row .name { flex: 1; min-width: 0; overflow-wrap: anywhere; } .proj-row a > .small { flex: none; }
+.proj-head { display: flex; align-items: center; margin-top: 14px; border-bottom: 1px solid var(--divider); }
+.proj-head > button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 4px; border: 0; background: none; text-align: left; } .proj-head b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; font-size: 16px; }
+.browse.inside { padding-left: 20px; } .choose { padding: 4px 0 12px; } .choose .btn.primary { margin-top: 10px; } .choose .row .btn.primary { margin-top: 0; }
+.menu-list { max-height: 60vh; overflow-y: auto; }

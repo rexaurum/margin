@@ -11,6 +11,7 @@ import { I } from '../ui/icons';
 import { Chips } from '../ui/Chips';
 import { FormatBar, type FormatAction } from '../ui/FormatBar';
 import { caretFromPoint, Inline } from '../ui/Inline';
+import { ProjectOptions } from '../ui/projects';
 import { NoteTable } from '../ui/NoteTable';
 import { todayLocal, useSelection } from '../ui/tasks';
 
@@ -336,7 +337,7 @@ export function NoteEditor({ projects }: { projects: Project[] }) {
           <span>Edited {formatDay(instantToLocal(Date.parse(note.updatedAt), settings.tz).date, today)}</span>
           <select aria-label="Notebook" value={note.projectId ?? ''} onChange={(e) => dispatch(newOp('put', { kind: 'note', id, fields: { projectId: e.target.value || null } }))} style={{ border: 0, background: 'none', color: 'inherit' }}>
             <option value="">No notebook</option>
-            {projects.filter((p) => !p.deletedAt).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <ProjectOptions projects={projects} keep={note.projectId} />
           </select>
           <TagsInput note={note} />
         </div>

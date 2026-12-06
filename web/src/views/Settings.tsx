@@ -338,7 +338,7 @@ function readArchive(kind: Kind, list: unknown): unknown[] {
   const good = (r: Record<string, unknown>) => !!r && typeof r === 'object' && text(r, 'id', 'createdAt', 'updatedAt') && {
     task: () => text(r, 'title') && Array.isArray(r.labels), note: () => text(r, 'title') && Array.isArray(r.blocks) && Array.isArray(r.tags) && r.blocks.every((b) => b && typeof b.id === 'string' && typeof b.text === 'string'),
     project: () => text(r, 'name'), filter: () => text(r, 'name') && !!r.query, template: () => text(r, 'name') && Array.isArray(r.tasks) && Array.isArray(r.sections),
-    habit: () => text(r, 'name') && Array.isArray(r.days), habitDay: () => text(r, 'habitId', 'date'), focus: () => text(r, 'date') && typeof r.minutes === 'number',
+    habit: () => text(r, 'name') && Array.isArray(r.days), habitDay: () => text(r, 'habitId', 'date'), focus: () => text(r, 'date') && typeof r.minutes === 'number', group: () => text(r, 'name'),
   }[kind]();
   if (!Array.isArray(list)) throw new Error(`its ${COLLECTIONS[kind]} are damaged`);
   const bad = list.filter((r) => !good(r)).length;

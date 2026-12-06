@@ -4,6 +4,7 @@ import { STARTER_TEMPLATES, uid, type Template, type TemplateTask } from '@margi
 import { actions, useData } from '../data/store';
 import { I } from '../ui/icons';
 import { Menu } from '../ui/Menu';
+import { ProjectOptions } from '../ui/projects';
 
 const count = (n: number) => `${n} task${n === 1 ? '' : 's'}`;
 
@@ -64,7 +65,7 @@ export function TemplatePage() {
         <label htmlFor="tp-to">Put the tasks in</label>
         <select id="tp-to" value={target} onChange={(e) => setTarget(e.target.value)}>
           <option value="new">A new project</option>
-          {projects.filter((p) => !p.deletedAt && !p.archived).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          <ProjectOptions projects={projects} />
         </select>
         {target === 'new' && <><label htmlFor="tp-name">Project name</label><input id="tp-name" type="text" value={name ?? t.name} onChange={(e) => setName(e.target.value)} /></>}
         <label htmlFor="tp-start">Start date (day 0)</label>

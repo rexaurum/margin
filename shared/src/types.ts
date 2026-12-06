@@ -3,9 +3,9 @@
 
 export type ID = string;
 export type Priority = 1 | 2 | 3 | 4; // 1 = highest (p1)
-export type Kind = 'task' | 'note' | 'project' | 'filter' | 'template' | 'habit' | 'habitDay' | 'focus';
+export type Kind = 'task' | 'note' | 'project' | 'filter' | 'template' | 'habit' | 'habitDay' | 'focus' | 'group';
 /** every record type and its name in exports; focus comes before tasks because it adds time to them */
-export const COLLECTIONS: { [K in Kind]: string } = { project: 'projects', note: 'notes', focus: 'focus', task: 'tasks', filter: 'filters', template: 'templates', habit: 'habits', habitDay: 'habitDays' };
+export const COLLECTIONS: { [K in Kind]: string } = { group: 'groups', project: 'projects', note: 'notes', focus: 'focus', task: 'tasks', filter: 'filters', template: 'templates', habit: 'habits', habitDay: 'habitDays' };
 export const KINDS = Object.keys(COLLECTIONS) as Kind[];
 
 export interface BaseRecord {
@@ -16,6 +16,9 @@ export interface BaseRecord {
   rev?: number; // server sequence number of the last change
 }
 
+/** a heading for projects, one level deep; it never holds tasks or notes itself */
+export interface Group extends BaseRecord { name: string; order: number }
+
 export interface Section { id: ID; name: string }
 
 export interface Project extends BaseRecord {
@@ -23,7 +26,9 @@ export interface Project extends BaseRecord {
   color?: string | null;
   archived?: boolean;
   order: number;
-  parentId?: ID | null; // project folders
+  /** the group it's in; one that's gone counts as none */
+  parentId?: ID | null;
+  pinned?: boolean;
   /** in display order; a task whose section is gone shows under "No section" */
   sections?: Section[] | null;
   layout?: 'list' | 'board' | null;
@@ -118,7 +123,7 @@ export interface FilterQuery {
   when: 'any' | 'today' | 'overdue' | 'week' | 'month' | 'dated' | 'none';
   deadline: 'any' | 'week' | 'set';
   priorities: Priority[];
-  /** project ids; 'inbox' for tasks without one */
+  /** project ids; 'inbox' for tasks without one; 'group:<id>' for whatever is in a group */
   projects: string[];
   labels: string[];
   notLabels: string[];
@@ -162,7 +167,7 @@ export interface HabitDay extends BaseRecord { habitId: ID; date: string; done: 
 /** time spent, from the focus timer or a task's own timer */
 export interface FocusSession extends BaseRecord { taskId?: ID | null; title?: string; date: string; startedAt: string; minutes: number }
 
-export interface Records { task: Task; note: Note; project: Project; filter: Filter; template: Template; habit: Habit; habitDay: HabitDay; focus: FocusSession }
+export interface Records { task: Task; note: Note; project: Project; filter: Filter; template: Template; habit: Habit; habitDay: HabitDay; focus: FocusSession; group: Group }
 export type AnyRecord = Records[Kind];
 export type RecordOf<K extends Kind> = Records[K];
 
