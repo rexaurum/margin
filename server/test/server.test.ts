@@ -108,6 +108,22 @@ describe('server', () => {
       expect(hits).toEqual([]); // filters and templates aren't search results
     });
 
+    it('adds subtasks under a task', async () => {
+      const call = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })) as any).content[0].text as string;
+      const idOf = (s: string) => s.match(/id:(\S+)/)![1];
+      const parent = idOf(await call('add_task', { title: 'Courses', project: 'Study', create_project: true }));
+      const child = await call('add_task', { title: 'Course one', description: 'https://example.com/1', parent_id: parent });
+      expect(child).toContain(`subtask-of:${parent}`);
+      expect(child).toContain('#Study');
+      await call('add_task', { title: 'Course two', parent_id: `task:${parent}` });
+      await call('complete_task', { id: idOf(child) });
+      expect(JSON.parse(await call('fetch', { id: `task:${parent}` })).text).toMatch(/Subtasks:\n\[x\] Course one.*\n\[ \] Course two/);
+      expect(await call('add_task', { title: 'x', parent_id: 'nope' })).toContain('Parent task not found');
+      expect(await call('add_task', { title: 'x', parent_id: parent, project: 'Trip' })).toContain('parent’s project');
+      await call('complete_task', { id: parent });
+      expect(await call('add_task', { title: 'x', parent_id: parent })).toContain('Reopen it first');
+    });
+
     it('rejects requests without a valid assistant token', async () => {
       const r = await request(app).post('/mcp/nope').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
       expect(r.status).toBe(401);
