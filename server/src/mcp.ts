@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
-  addDays, backlinksTo, blockMarkdown, plainText, describeRecurrence, eventItems, filterTasks, fromMin, describeHabit, describeQuery, doneDates, formatDuration, habitDayId, habitDue, habitStreak, habitWeek, isActive, reviewMarkdown, weekStart, weekSummary, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
+  addDays, expandGroups, groupOf, liveGroups, projectTree, backlinksTo, blockMarkdown, plainText, describeRecurrence, eventItems, filterTasks, fromMin, describeHabit, describeQuery, doneDates, formatDuration, habitDayId, habitDue, habitStreak, habitWeek, isActive, reviewMarkdown, weekStart, weekSummary, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
   todayView, uid, upcomingView, type Note, type Op, type Project, type Task,
 } from '@margin/shared';
 import { allRecords, applyOps, ftsSearch, getRecord, type DB } from './db';
@@ -44,6 +44,15 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
   };
   const today = () => todayIn(user.tz);
   const projects = () => new Map(allRecords(db, user.id, 'project').filter((p) => !p.deletedAt).map((p) => [p.id, p]));
+  const groups = () => allRecords(db, user.id, 'group');
+  const findGroup = (name: string, create: boolean): string => {
+    const g = liveGroups(groups()).find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
+    if (g) return g.id;
+    if (!create) throw new Error(`No group named "${name}". ${liveGroups(groups()).length ? `Groups: ${liveGroups(groups()).map((x) => x.name).join(', ')}` : 'There are no groups yet.'} Pass create_group=true to make it.`);
+    const id = uid('g_');
+    run([newOp('put', { kind: 'group', id, fields: { name: name.trim() } })]);
+    return id;
+  };
   const findProject = (name: string, create: boolean): string | null => {
     const p = [...projects().values()].find((x) => x.name.toLowerCase() === name.replace(/^#/, '').toLowerCase());
     if (p) return p.id;
@@ -145,8 +154,8 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     } else if (view === 'filter') {
       if (!filter) return fail('filter is required for view=filter');
       const f = byName(allRecords(db, user.id, 'filter'), filter, 'filter');
-      list = filterTasks(tasks, f.query, t0, new Set([...P.values()].filter((p) => p.archived).map((p) => p.id)));
-      head = `${f.name} (${describeQuery(f.query, [...P.values()])}): ${list.length}`;
+      list = filterTasks(tasks, expandGroups(f.query, [...P.values()], groups()), t0, new Set([...P.values()].filter((p) => p.archived).map((p) => p.id)));
+      head = `${f.name} (${describeQuery(f.query, [...P.values()], groups())}): ${list.length}`;
     } else list = tasks.filter((t) => t.completedAt && !t.deletedAt).sort((a, b) => (b.completedAt! > a.completedAt! ? 1 : -1));
     const lines = list.slice(0, limit).map((t) => fmtTask(t, P, t0));
     return text([head, ...lines].filter(Boolean).join('\n') || 'No tasks.');
@@ -240,14 +249,30 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     return text('Moved to Trash.');
   });
 
-  server.registerTool('list_projects', { title: 'List projects', description: 'All active projects with open task counts.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () => {
+  server.registerTool('list_projects', { title: 'List projects', description: 'All active projects by group, with open task counts. Pinned ones are marked.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () => {
     const tasks = allRecords(db, user.id, 'task');
-    const lines = [...projects().values()].filter((p) => !p.archived).map((p) => `${p.name} · id:${p.id} · ${tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt).length} open${p.sections?.length ? ` · sections: ${p.sections.map((s) => `${s.name} (${tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt && sectionOf(t, p) === s.id).length})`).join(', ')}` : ''}`);
-    return text(lines.join('\n') || 'No projects yet.');
+    const line = (p: Project) => `${p.name}${p.pinned ? ' (pinned)' : ''} · id:${p.id} · ${tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt).length} open${p.sections?.length ? ` · sections: ${p.sections.map((s) => `${s.name} (${tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt && sectionOf(t, p) === s.id).length})`).join(', ')}` : ''}`;
+    const t = projectTree([...projects().values()], groups());
+    const out = [...t.groups.flatMap((g) => [`[${g.group.name}]${g.projects.length ? '' : ' (empty)'}`, ...g.projects.map(line)]), ...(t.groups.length && t.loose.length ? ['[Not in a group]'] : []), ...t.loose.map(line)];
+    return text(out.join('\n') || 'No projects yet.');
+  });
+
+  server.registerTool('organise_project', {
+    title: 'Organise a project', description: 'Put a project in a group (or take it out with group=null), or pin it. Groups are one level deep and hold only projects.',
+    inputSchema: { project: z.string(), group: z.string().min(1).nullable().optional(), create_group: z.boolean().default(false), pinned: z.boolean().optional() },
+  }, async (a) => {
+    const id = findProject(a.project, false)!;
+    const f: Record<string, unknown> = {};
+    if (a.group !== undefined) f.parentId = a.group === null ? null : findGroup(a.group, a.create_group);
+    if (a.pinned !== undefined) f.pinned = a.pinned;
+    if (!Object.keys(f).length) return fail('Give group or pinned');
+    run([newOp('put', { kind: 'project', id, fields: f })]);
+    const p = getRecord(db, user.id, 'project', id)!;
+    return text(`${p.name}: ${groupOf(p, groups())?.name || 'not in a group'}${p.pinned ? ', pinned' : ''}.`);
   });
 
   server.registerTool('list_filters', { title: 'List saved filters', description: 'The user’s saved filters. Read one with list_tasks view=filter.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () =>
-    text(allRecords(db, user.id, 'filter').filter((f) => !f.deletedAt).map((f) => `${f.name} · ${describeQuery(f.query, [...projects().values()])}`).join('\n') || 'No saved filters yet.'));
+    text(allRecords(db, user.id, 'filter').filter((f) => !f.deletedAt).map((f) => `${f.name} · ${describeQuery(f.query, [...projects().values()], groups())}`).join('\n') || 'No saved filters yet.'));
 
   server.registerTool('list_templates', { title: 'List templates', description: 'Reusable sets of tasks. Start one with use_template.', inputSchema: {}, annotations: { readOnlyHint: true } }, async () =>
     text(allRecords(db, user.id, 'template').filter((t) => !t.deletedAt).map((t) => `${t.name} · ${t.tasks.length} tasks: ${t.tasks.slice(0, 8).map((x) => x.title).join('; ')}${t.tasks.length > 8 ? '; …' : ''}`).join('\n') || 'No templates yet.'));

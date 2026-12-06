@@ -5,6 +5,7 @@ import { actions, useData } from '../data/store';
 import { usePickup, zoneAt } from '../ui/drag';
 import { I } from '../ui/icons';
 import { Menu } from '../ui/Menu';
+import { ProjectPlace } from '../ui/projects';
 import { Check, InlineAdd, TaskList, TaskMeta, useSelection } from '../ui/tasks';
 import { NoteItem } from './Lists';
 
@@ -30,6 +31,7 @@ export function ProjectPage() {
       <header className="page-head">
         <h1>{p.name}</h1><span className="spacer" />
         <Menu label="Project options">
+          <ProjectPlace p={p} />
           <button onClick={() => { const n = prompt('Rename project', p.name); if (n?.trim()) actions.updateProject(id, { name: n.trim() }); }}>Rename</button>
           <button onClick={() => { const t = templateFromProject(p, tasks); nav(`/templates/${actions.save('template', null, t)}`); }}>Save as template</button>
           <button onClick={() => actions.updateProject(id, { archived: !p.archived }, p.archived ? 'Project is active again' : 'Project archived')}>{p.archived ? 'Unarchive' : 'Archive'}</button>

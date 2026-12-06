@@ -1,7 +1,7 @@
 // Saved filters: which open tasks match, in what order and under which headings.
 
 import { addDays, formatDay } from './dates';
-import type { FilterQuery, Project, Task } from './types';
+import type { FilterQuery, Group, Project, Task } from './types';
 import { dueDay, isOpen, sortTasks } from './views';
 
 export const EMPTY_QUERY: FilterQuery = { when: 'any', deadline: 'any', priorities: [], projects: [], labels: [], notLabels: [], text: '', sort: 'date', group: 'none' };
@@ -76,13 +76,13 @@ export function groupTasks(list: Task[], group: FilterQuery['group'], today: str
 }
 
 /** one-line summary, e.g. "Next 7 days · P1, P2 · @calls" */
-export function describeQuery(query: Partial<FilterQuery>, projects: Project[]): string {
+export function describeQuery(query: Partial<FilterQuery>, projects: Project[], groups: Group[] = []): string {
   const q = normalizeQuery(query);
   const bits: string[] = [];
   if (q.when !== 'any') bits.push(WHEN_LABELS[q.when]);
   if (q.deadline !== 'any') bits.push(q.deadline === 'week' ? 'Deadline within 7 days' : 'Has a deadline');
   if (q.priorities.length) bits.push([...q.priorities].sort().map((p) => (p === 4 ? 'No priority' : `P${p}`)).join(', '));
-  if (q.projects.length) bits.push(q.projects.map((id) => (id === 'inbox' ? 'Inbox' : projects.find((p) => p.id === id)?.name || 'Deleted project')).join(', '));
+  if (q.projects.length) bits.push(q.projects.map((id) => (id === 'inbox' ? 'Inbox' : id.startsWith('group:') ? groups.find((g) => `group:${g.id}` === id && !g.deletedAt)?.name || 'Deleted group' : projects.find((p) => p.id === id)?.name || 'Deleted project')).join(', '));
   if (q.labels.length) bits.push(q.labels.map((l) => `@${l}`).join(' or '));
   if (q.notLabels.length) bits.push(`not ${q.notLabels.map((l) => `@${l}`).join(', ')}`);
   if (q.text.trim()) bits.push(`“${q.text.trim()}”`);

@@ -169,23 +169,6 @@ export function NoteItem({ n }: { n: Note }) {
   );
 }
 
-export function Projects() {
-  const { projects, tasks } = useData();
-  const [name, setName] = useState('');
-  const list = projects.filter((p) => !p.deletedAt).sort((a, b) => a.order - b.order);
-  return (
-    <div className="page">
-      <header className="page-head"><h1>Projects</h1><span className="spacer" /><Link className="btn" to="/templates">Use a template</Link></header>
-      <div className="add-inline"><I.plus /><input value={name} placeholder="New project" aria-label="New project name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) { actions.createProject(name.trim()); setName(''); } }} /></div>
-      <div className="browse">
-        {list.map((p) => (
-          <Link key={p.id} to={`/projects/${p.id}`}><I.projects /> {p.name}{p.archived ? ' (archived)' : ''}<span className="muted small" style={{ marginLeft: 'auto' }}>{tasks.filter((t) => t.projectId === p.id && !t.completedAt && !t.deletedAt).length}</span></Link>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export function Search() {
   const data = useData();
   const [q, setQ] = useState('');
@@ -222,7 +205,7 @@ export function Completed() {
 }
 
 export function Trash() {
-  const { tasks, notes, projects, filters, templates, habits } = useData();
+  const { tasks, notes, projects, filters, templates, habits, groups } = useData();
   const items: { kind: Kind; id: string; title: string; at: string }[] = [
     ...tasks.filter((t) => t.deletedAt && !t.seriesId).map((t) => ({ kind: 'task' as const, id: t.id, title: t.title, at: t.deletedAt! })),
     ...notes.filter((n) => n.deletedAt).map((n) => ({ kind: 'note' as const, id: n.id, title: n.title || 'Untitled note', at: n.deletedAt! })),
@@ -230,6 +213,7 @@ export function Trash() {
     ...filters.filter((f) => f.deletedAt).map((f) => ({ kind: 'filter' as const, id: f.id, title: f.name, at: f.deletedAt! })),
     ...templates.filter((t) => t.deletedAt).map((t) => ({ kind: 'template' as const, id: t.id, title: t.name, at: t.deletedAt! })),
     ...habits.filter((h) => h.deletedAt).map((h) => ({ kind: 'habit' as const, id: h.id, title: h.name, at: h.deletedAt! })),
+    ...groups.filter((g) => g.deletedAt).map((g) => ({ kind: 'group' as const, id: g.id, title: g.name, at: g.deletedAt! })),
   ].sort((a, b) => (b.at > a.at ? 1 : -1));
   return (
     <div className="page">
@@ -259,7 +243,7 @@ export function Browse() {
         <Link to="/focus"><I.focus /> Focus timer</Link>
         <Link to="/review"><I.review /> Weekly review</Link>
         <Link to="/projects"><I.projects /> Projects</Link>
-        {projects.filter((p) => !p.deletedAt && !p.archived).map((p) => <Link key={p.id} to={`/projects/${p.id}`} style={{ paddingLeft: 36 }}># {p.name}</Link>)}
+        {projects.filter((p) => !p.deletedAt && !p.archived && p.pinned).sort((a, b) => a.order - b.order).map((p) => <Link key={p.id} to={`/projects/${p.id}`} style={{ paddingLeft: 36 }}># {p.name}</Link>)}
         <Link to="/filters"><I.filter /> Filters</Link>
         {filters.filter((f) => !f.deletedAt).sort((a, b) => a.order - b.order).map((f) => <Link key={f.id} to={`/filters/${f.id}`} style={{ paddingLeft: 36 }}>{f.name}</Link>)}
         <Link to="/templates"><I.template /> Templates</Link>

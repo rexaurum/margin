@@ -137,6 +137,16 @@ describe('server', () => {
       expect(await call('add_task', { title: 'x', parent_id: parent })).toContain('Reopen it first');
     });
 
+    it('groups and pins projects', async () => {
+      const call = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })) as any).content[0].text as string;
+      await call('create_project', { name: 'Sungka' });
+      expect(await call('organise_project', { project: 'sungka', group: 'Games' })).toContain('create_group=true');
+      expect(await call('organise_project', { project: 'sungka', group: 'Games', create_group: true, pinned: true })).toBe('Sungka: Games, pinned.');
+      expect(await call('list_projects', {})).toMatch(/^\[Games\]\nSungka \(pinned\) .*\n\[Not in a group\]/);
+      expect(await call('organise_project', { project: 'sungka', group: null })).toBe('Sungka: not in a group, pinned.');
+      expect(await call('organise_project', { project: 'sungka' })).toContain('Give group or pinned');
+    });
+
     it('rejects requests without a valid assistant token', async () => {
       const r = await request(app).post('/mcp/nope').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
       expect(r.status).toBe(401);

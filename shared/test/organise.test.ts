@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOp, describeQuery, filterTasks, groupTasks, normalizeQuery, planTemplate, sectionOf, STARTER_TEMPLATES, templateFromProject, type FilterQuery, type Kind, type Op, type Project, type RecordOf, type Store, type Task } from '../src';
+import { applyOp, describeQuery, expandGroups, filterTasks, groupTasks, normalizeQuery, planTemplate, projectTree, sectionOf, STARTER_TEMPLATES, templateFromProject, type FilterQuery, type Kind, type Op, type Project, type RecordOf, type Store, type Task } from '../src';
 
 const today = '2026-12-07'; // Monday
 const at = '2026-12-01T00:00:00Z';
@@ -79,5 +79,24 @@ describe('templates and sections', () => {
     put('filter', 'f', { name: 'F' });
     put('template', 'm', { name: 'M' });
     expect([store.get('filter', 'f')!.query.when, store.get('template', 'm')!.tasks]).toEqual(['any', []]);
+  });
+});
+
+describe('project groups', () => {
+  const G = (id: string, f = {}) => ({ id, name: id, order: 1, createdAt: at, updatedAt: at, ...f });
+  const groups = [G('apps', { order: 2 }), G('work'), G('gone', { deletedAt: at })];
+  const ps = [P({ id: 'a', parentId: 'apps', pinned: true }), P({ id: 'b', parentId: 'gone' }), P({ id: 'c', parentId: 'never-synced' }), P({ id: 'd', parentId: 'work', archived: true }), P({ id: 'e', parentId: 'work' })];
+  it('sorts projects, treating a missing group as none', () => {
+    const t = projectTree(ps, groups);
+    expect(t.groups.map((g) => [g.group.id, g.projects.map((p) => p.id)])).toEqual([['work', ['e']], ['apps', ['a']]]);
+    expect([t.pinned, t.loose].map((l) => l.map((p) => p.id))).toEqual([['a'], ['b', 'c']]);
+  });
+  it('filters by whatever is in a group now', () => {
+    const tasks = [T({ title: 'in a', projectId: 'a' }), T({ title: 'in e', projectId: 'e' }), T({ title: 'inbox' })];
+    const run = (...projects: string[]) => filterTasks(tasks, expandGroups({ projects }, ps, groups), today).map((t) => t.title);
+    expect(run('group:apps')).toEqual(['in a']);
+    expect(run('group:work', 'inbox')).toEqual(['in e', 'inbox']);
+    expect(run('group:gone')).toEqual([]); // not everything
+    expect(describeQuery({ projects: ['group:apps', 'group:gone'] }, ps, groups)).toBe('apps, Deleted group');
   });
 });

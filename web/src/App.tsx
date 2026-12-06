@@ -8,9 +8,11 @@ import { I } from './ui/icons';
 import { Capture } from './ui/Capture';
 import { TaskDetail } from './ui/TaskDetail';
 import { useSelection } from './ui/tasks';
-import { Browse, Completed, Inbox, NotesIndex, Projects, Search, Today, Trash, Upcoming } from './views/Lists';
+import { Browse, Completed, Inbox, NotesIndex, Search, Today, Trash, Upcoming } from './views/Lists';
 import { NoteEditor } from './views/NoteEditor';
 import { Settings } from './views/Settings';
+import { Projects } from './views/Projects';
+import { ProjectNav } from './ui/projects';
 import { ProjectPage } from './views/Project';
 import { FilterPage, FiltersPage, NewFilter, useFilterData } from './views/Filters';
 import { TemplatePage, TemplatesPage } from './views/Templates';
@@ -74,11 +76,7 @@ export function App() {
         <NavLink className="nav-item" to="/habits"><I.habit /> Habits</NavLink>
         <NavLink className="nav-item" to="/focus"><I.focus /> Focus</NavLink>
         <NavLink className="nav-item" to="/review"><I.review /> Weekly review</NavLink>
-        <div className="nav-section">Projects</div>
-        {data.projects.filter((p) => !p.deletedAt && !p.archived).sort((a, b) => a.order - b.order).map((p) => (
-          <NavLink key={p.id} className="nav-item" to={`/projects/${p.id}`}># {p.name}</NavLink>
-        ))}
-        <NavLink className="nav-item muted" to="/projects" end>All projects</NavLink>
+        <ProjectNav />
         <FilterNav />
         <div className="nav-section">More</div>
         <NavLink className="nav-item" to="/templates"><I.template /> Templates</NavLink>
