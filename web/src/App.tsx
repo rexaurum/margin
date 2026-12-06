@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { dueReminders, inboxView, reminderBody, todayView } from '@margin/shared';
+import { NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { dueReminders, inboxView, reminderBody, todayView, type Project } from '@margin/shared';
 import { dismissToast, settings, toast, useData, useToasts } from './data/store';
 import { syncNow, useSync } from './data/sync';
 import { pushActive } from './data/push';
@@ -88,7 +88,7 @@ export function App() {
           <Route path="/upcoming" element={<Upcoming />} />
           <Route path="/calendar" element={<CalendarPage />} />
           <Route path="/notes" element={<NotesIndex />} />
-          <Route path="/notes/:id" element={<NoteEditor projects={data.projects} />} />
+          <Route path="/notes/:id" element={<NoteRoute projects={data.projects} />} />
           <Route path="/projects" element={<Projects />} />
           <Route path="/projects/:id" element={<ProjectPage />} />
           <Route path="/filters" element={<FiltersPage />} />
@@ -124,6 +124,12 @@ export function App() {
       <Toasts />
     </div>
   );
+}
+
+// a fresh editor per note, so following a link never mixes two drafts
+function NoteRoute({ projects }: { projects: Project[] }) {
+  const { id } = useParams();
+  return <NoteEditor key={id} projects={projects} />;
 }
 
 function FilterNav() {

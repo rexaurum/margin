@@ -14,7 +14,7 @@ with sync_playwright() as p:
     pg.get_by_label('Capture a task or note').click()
     pg.get_by_role('button', name='Note', exact=True).click()
     pg.get_by_label('Note title').fill('Anniversary video')
-    pg.get_by_label('Note body').fill('Use the acoustic take for the opening\nAsk Shirlyn to choose the photos by Friday\nExport a portrait cut after the photos are ready')
+    pg.get_by_label('Note body').fill('Use the acoustic take for the opening\nAsk Shirlyn to choose the photos by today\nExport a portrait cut after the photos are ready')
     pg.screenshot(path=out+'m2-capture-note.png')
     pg.get_by_role('button', name='Save note').click()
     pg.wait_for_selector('.blk textarea')

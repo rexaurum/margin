@@ -88,12 +88,15 @@ export interface Task extends BaseRecord {
   source?: SourceLink | null;
 }
 
-export type BlockType = 'p' | 'h1' | 'h2' | 'h3' | 'check' | 'bullet' | 'quote' | 'code';
+/** text holds inline Markdown; a table's text is a Markdown table; a divider's is empty */
+export type BlockType = 'p' | 'h1' | 'h2' | 'h3' | 'check' | 'bullet' | 'number' | 'quote' | 'code' | 'divider' | 'table';
 
 export interface Block {
   id: ID;
   type: BlockType;
   text: string;
+  /** list nesting, 0 to 3 */
+  indent?: number;
   checked?: boolean;
   taskId?: ID | null;
   /** set when a sync merge kept two competing versions of the same block */
@@ -173,8 +176,8 @@ export interface NotePatch {
   prevTitle?: string;
   tags?: string[];
   pinned?: boolean;
-  upsert?: { block: Block; prev?: Pick<Block, 'type' | 'text'> | null; after?: ID | null }[];
-  remove?: { id: ID; prev?: Pick<Block, 'type' | 'text'> | null }[];
+  upsert?: { block: Block; prev?: Pick<Block, 'type' | 'text' | 'indent'> | null; after?: ID | null }[];
+  remove?: { id: ID; prev?: Pick<Block, 'type' | 'text' | 'indent'> | null }[];
 }
 
 export interface Store {

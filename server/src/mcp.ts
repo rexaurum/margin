@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
-  addDays, blocksToMarkdown, describeRecurrence, eventItems, filterTasks, fromMin, describeQuery, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
+  addDays, backlinksTo, blockMarkdown, plainText, describeRecurrence, eventItems, filterTasks, fromMin, describeQuery, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
   todayView, uid, upcomingView, type Note, type Op, type Project, type Task,
 } from '@margin/shared';
 import { allRecords, applyOps, ftsSearch, getRecord, type DB } from './db';
@@ -85,8 +85,10 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     if (kind === 'note') {
       const n = getRecord(db, user.id, 'note', rid);
       if (!n || n.deletedAt) return fail('Note not found');
-      const md = n.blocks.map((b) => (b.taskId ? `${blocksToMarkdown({ title: '', blocks: [b] }).trim()}  <!-- block:${b.id} task:${b.taskId} -->` : `${blocksToMarkdown({ title: '', blocks: [b] }).trim()}  <!-- block:${b.id} -->`)).join('\n');
-      return text(JSON.stringify({ id, title: n.title, text: md, url: link('note', n.id), metadata: { tags: n.tags, updatedAt: n.updatedAt } }));
+      const lines = blockMarkdown(n.blocks);
+      const md = n.blocks.map((b, i) => `${lines[i]}${b.type === 'table' || b.type === 'code' ? '\n' : '  '}<!-- block:${b.id}${b.taskId ? ` task:${b.taskId}` : ''} -->`).join('\n');
+      const linkedFrom = backlinksTo(n, allRecords(db, user.id, 'note')).map((l) => ({ id: `note:${l.note.id}`, title: l.note.title, line: l.snippet }));
+      return text(JSON.stringify({ id, title: n.title, text: md, url: link('note', n.id), metadata: { tags: n.tags, updatedAt: n.updatedAt, linkedFrom } }));
     }
     const t = getRecord(db, user.id, 'task', rid);
     if (!t || t.deletedAt) return fail('Task not found');
@@ -278,11 +280,11 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
       notes = notes.filter((n) => ids.has(n.id));
     }
     notes.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
-    return text(notes.slice(0, limit).map((n) => `${n.title || 'Untitled'} · id:note:${n.id} · updated ${n.updatedAt.slice(0, 10)}`).join('\n') || 'No notes.');
+    return text(notes.slice(0, limit).map((n) => `${n.title || 'Untitled'} · id:note:${n.id} · updated ${todayIn(user.tz, Date.parse(n.updatedAt))}`).join('\n') || 'No notes.');
   });
 
   server.registerTool('create_note', {
-    title: 'Create note', description: 'Create a note from Markdown (headings, - [ ] checklists, bullets, code fences).',
+    title: 'Create note', description: 'Create a note from Markdown (headings, nested bullets, numbered lists, - [ ] checklists, tables, quotes, code fences, ---, **bold**, *italic*, ~~strike~~, links). Link to another note with [[its title]].',
     inputSchema: { title: z.string(), markdown: z.string().default(''), tags: z.array(z.string()).default([]) },
   }, async ({ title, markdown, tags }) => {
     const id = uid('n_');
@@ -292,7 +294,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
   });
 
   server.registerTool('append_to_note', {
-    title: 'Append to note', description: 'Append Markdown to the end of an existing note.',
+    title: 'Append to note', description: 'Append Markdown to the end of an existing note. Same formatting as create_note, including [[note title]] links.',
     inputSchema: { id: z.string().describe('note id, with or without "note:" prefix'), markdown: z.string() },
   }, async ({ id, markdown }) => {
     const nid = id.replace(/^note:/, '');
@@ -318,12 +320,12 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     const nid = note_id.replace(/^note:/, '');
     const n = getRecord(db, user.id, 'note', nid);
     if (!n || n.deletedAt) return fail('Note not found');
-    const chosen = n.blocks.filter((b) => b.text.trim() && (block_ids?.includes(b.id) || line_texts?.some((t) => b.text.toLowerCase().includes(t.toLowerCase()))));
+    const chosen = n.blocks.filter((b) => b.text.trim() && b.type !== 'table' && (block_ids?.includes(b.id) || line_texts?.some((t) => b.text.toLowerCase().includes(t.toLowerCase()))));
     if (!chosen.length) return fail('No matching lines found in that note.');
     const P = [...projects().values()].map((p) => ({ id: p.id, name: p.name }));
     const items = chosen.filter((b) => !b.taskId).map((b) => {
-      const p = parseQuickAdd(b.text, { today: today(), locale: user.locale, projects: P });
-      return { blockId: b.id, fields: { title: p.title || b.text, date: p.date ?? null, time: p.time ?? null, deadline: p.deadline ?? null, durationMin: p.durationMin ?? null, priority: p.priority, labels: p.labels, projectId: p.projectId ?? n.projectId ?? null, tz: user.tz, recurrence: p.recurrence ?? null } as Partial<Task> };
+      const p = parseQuickAdd(plainText(b.text), { today: today(), locale: user.locale, projects: P });
+      return { blockId: b.id, fields: { title: p.title || plainText(b.text), date: p.date ?? null, time: p.time ?? null, deadline: p.deadline ?? null, durationMin: p.durationMin ?? null, priority: p.priority, labels: p.labels, projectId: p.projectId ?? n.projectId ?? null, tz: user.tz, recurrence: p.recurrence ?? null } as Partial<Task> };
     });
     const skipped = chosen.length - items.length;
     const preview = items.map((i) => `• ${i.fields.title}${i.fields.date ? ' · date ' + i.fields.date : ''}${i.fields.deadline ? ' · deadline ' + i.fields.deadline : ''}`).join('\n');
