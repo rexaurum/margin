@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { doneDates, dueHabitReminder, dueReminders, inboxView, reminderBody, todayView, type Project } from '@margin/shared';
-import { dismissToast, settings, toast, useData, useToasts } from './data/store';
+import { dismissToast, settings, toast, useData, useRejected, useSaveError, useToasts } from './data/store';
 import { syncNow, useSync } from './data/sync';
 import { pushActive } from './data/push';
 import { I } from './ui/icons';
@@ -28,8 +28,10 @@ export function App() {
   const nav = useNavigate();
   const [capture, setCapture] = useState<{ mode?: 'task' | 'note'; text?: string } | null>(null);
   const sync = useSync();
+  const saveError = useSaveError();
+  const rejected = useRejected();
   const open = data.tasks.filter((t) => !t.deletedAt);
-  const todayCount = (() => { const v = todayView(open, data.today); return v.overdue.length + v.due.length; })();
+  const todayCount = (() => { const v = todayView(open, data.today); return v.overdue.length + v.missed.length + v.due.length; })();
 
   // global shortcuts: q = quick add, n = new note, / = search
   useEffect(() => {
@@ -89,6 +91,8 @@ export function App() {
 
       <main className={`main${loc.pathname === '/calendar' ? ' full' : ''}`} id="main">
         {sync.state === 'signed-out' && <div className="notice" style={{ marginTop: 12 }}>{sync.message} <NavLink to="/settings">Sign in</NavLink></div>}
+        {saveError && <div className="notice" role="alert" style={{ marginTop: 12 }}>{saveError}</div>}
+        {rejected.length > 0 && loc.pathname !== '/settings' && <div className="notice" style={{ marginTop: 12 }}>{rejected.length} change{rejected.length === 1 ? ' needs' : 's need'} attention. <NavLink to="/settings">Have a look</NavLink></div>}
         <FocusBar />
         <Routes>
           <Route path="/" element={<Today />} />

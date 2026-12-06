@@ -31,6 +31,9 @@ export function hash(s: string): string {
   return (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36);
 }
 
+/** every device must give a note's only, empty line the same id */
+const emptyBlock = (noteId: string): Block => ({ id: `b_${hash(noteId)}`, type: 'p', text: '' });
+
 export function blankTask(id: string, at: string, fields: Partial<Task> = {}): Task {
   return {
     id, title: '', projectId: null, labels: [], priority: 4, order: Date.parse(at) || 0,
@@ -38,7 +41,7 @@ export function blankTask(id: string, at: string, fields: Partial<Task> = {}): T
   } as Task;
 }
 export function blankNote(id: string, at: string, fields: Partial<Note> = {}): Note {
-  return { id, title: '', blocks: [{ id: uid('b_'), type: 'p', text: '' }], tags: [], createdAt: at, updatedAt: at, deletedAt: null, ...fields } as Note;
+  return { id, title: '', blocks: [emptyBlock(id)], tags: [], createdAt: at, updatedAt: at, deletedAt: null, ...fields } as Note;
 }
 export function blankProject(id: string, at: string, fields: Partial<Project> = {}): Project {
   return { id, name: 'Untitled', order: Date.parse(at) || 0, createdAt: at, updatedAt: at, deletedAt: null, ...fields } as Project;
@@ -150,7 +153,9 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         const occ = op.occurrence || task.date || todayIn(tz, Date.parse(at));
         if (task.date && occ !== task.date) return { changed, note: 'occurrence already handled' };
         const recId = `${task.id}@${occ}`;
-        if (store.get('task', recId)) return { changed, note: 'already completed' };
+        const before = store.get('task', recId);
+        // ticked, undone and ticked again is a new completion; a late copy of the first one isn't
+        if (before && !(before.deletedAt && at >= before.deletedAt)) return { changed, note: 'already completed' };
         store.put('task', {
           ...task, id: recId, seriesId: task.id, occurrence: occ, recurrence: null, reminders: [], snoozedUntil: null,
           completedAt: at, createdAt: at, updatedAt: at, rev: undefined,
@@ -176,6 +181,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
     case 'reopen': {
       const task = store.get('task', op.id);
       if (!task || !task.completedAt) return { changed };
+      if (task.seriesId && task.deletedAt) return { changed }; // already undone
       if (task.seriesId) {
         // undo a recurring completion: drop the record, step the series back
         store.put('task', { ...task, deletedAt: at, updatedAt: at });
@@ -262,6 +268,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
   }
 }
 
+export const conflictId = (blockId: string, b: Pick<Block, 'type' | 'text'>) => `${blockId}~${hash(`${b.type}|${b.text}`)}`;
 const sameText = (a?: Pick<Block, 'type' | 'text' | 'indent'> | null, b?: Pick<Block, 'type' | 'text' | 'indent'> | null) =>
   !!a && !!b && a.text === b.text && a.type === b.type && (a.indent || 0) === (b.indent || 0);
 
@@ -293,11 +300,13 @@ export function applyNotePatch(note: Note, p: NotePatch): { note: Note; changed:
       else {
         // both sides edited this block: keep theirs in place, ours right after it
         conflicts++;
-        const copyId = `${cur.id}~c`;
-        const copy: Block = { id: copyId, type: u.block.type, text: u.block.text, indent: u.block.indent, conflictOf: cur.id };
-        const ci = blocks.findIndex((b) => b.id === copyId);
-        if (ci >= 0) blocks[ci] = copy;
-        else blocks.splice(i + 1, 0, copy);
+        // (one copy per version, so a third device's edit never replaces a second's)
+        const copies = blocks.filter((b) => b.conflictOf === cur.id);
+        if (copies.some((c) => sameText(c, u.block))) continue;
+        const mine = copies.find((c) => sameText(c, u.prev)); // still typing in the version that clashed
+        const copy: Block = { id: mine?.id ?? conflictId(cur.id, u.block), type: u.block.type, text: u.block.text, indent: u.block.indent, conflictOf: cur.id };
+        if (mine) blocks[blocks.indexOf(mine)] = copy;
+        else blocks.splice(i + 1 + copies.length, 0, copy);
         continue;
       }
       blocks[i] = target;
@@ -315,14 +324,14 @@ export function applyNotePatch(note: Note, p: NotePatch): { note: Note; changed:
     if (wantAfter && ai < 0) blocks.push(target);
     else blocks.splice(ai + 1, 0, target);
   }
-  if (!blocks.length) blocks = [{ id: uid('b_'), type: 'p', text: '' }];
+  if (!blocks.length) blocks = [emptyBlock(note.id)];
   next.blocks = blocks;
   const changed = JSON.stringify(next) !== JSON.stringify(note);
   return { note: next, changed, conflicts };
 }
 
 /** compute the patch that turns `before` into `after` (text/type/order only) */
-export function diffNote(before: Note, after: Pick<Note, 'title' | 'blocks'> & Partial<Pick<Note, 'tags' | 'pinned'>>): NotePatch | null {
+export function diffNote(before: Pick<Note, 'title' | 'blocks'> & Partial<Pick<Note, 'tags' | 'pinned'>>, after: Pick<Note, 'title' | 'blocks'> & Partial<Pick<Note, 'tags' | 'pinned'>>): NotePatch | null {
   const p: NotePatch = {};
   if (after.title !== before.title) { p.title = after.title; p.prevTitle = before.title; }
   if (after.tags && JSON.stringify(after.tags) !== JSON.stringify(before.tags)) p.tags = after.tags;

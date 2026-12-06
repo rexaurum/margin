@@ -53,7 +53,7 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
 | `MARGIN_DATA_DIR` | `./data` | SQLite database, backups, `last-backup.txt` |
 | `MARGIN_PUBLIC_URL` | (request host) | Public base URL used in generated MCP addresses |
 | `MARGIN_ALLOW_SIGNUP` | `0` | Set to `1` to let more people create accounts. Each account is a separate private space. |
-| `MARGIN_BACKUP_HOURS` | 24 | Online SQLite backup interval. The last 14 are kept in `data/backups/`. Set to `0` to disable. |
+| `MARGIN_BACKUP_HOURS` | 24 | Online SQLite backup interval. Up to 14 copies are kept in `data/backups/`, using at most 40% of the disk. Each copy is checked, and none is written without room for it. Settings shows the last one. Set to `0` to disable. |
 
 **Resources:** about 60 MB of RAM when idle. Storage is the database plus 14 backups. A personal workload is easily under 100 MB.
 
@@ -78,20 +78,21 @@ server/   Express + better-sqlite3: auth, /api/sync push/pull, revisions, FTS5 s
 web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 ```
 
-- **One mutation pipeline.** Every change is an `Op` (`put`, `complete`, `convert`, `patchNote`, …) with a unique `opId`. `applyOp` is pure and deterministic, and runs on the device right away and again on the server. The server records applied `opId`s, so retries never duplicate anything. Completing a recurring task writes a record with the ID `taskId@occurrence`, which means even a *new* op for the same occurrence is a no-op.
+- **One mutation pipeline.** Every change is an `Op` (`put`, `complete`, `convert`, `patchNote`, …) with a unique `opId`. `applyOp` is pure and deterministic, and runs on the device right away and again on the server. The server records applied `opId`s, so retries never duplicate anything. Completing a recurring task writes a record with the ID `taskId@occurrence`, which means even a *new* op for the same occurrence is a no-op, unless it was made after an undo.
 - **Linked tasks.** A converted line gets the task ID `tb_<blockId>`, so reopening the preview or retrying can't make a second task. Completing a task ticks the line, and ticking the line completes the task. If the line is deleted, the task keeps a source excerpt.
-- **Notes sync per block.** Each edited block carries its previous text. If two devices change the same block, both versions are kept and the app asks which one to use. Every server version of a note is stored, so you can restore it from *Version history*.
+- **Notes sync per block.** Each edited block carries its previous text. The editor sends only what was typed since the version it started from, so a line added meanwhile survives. If devices change the same block, every version is kept and the app asks which one to use. Every server version of a note is stored, so you can restore it from *Version history*.
 - **Formatting is Markdown.** Each line stores its inline Markdown. The line being edited shows the marks; the others show the result. A table is one line whose text is a Markdown table, so two devices editing the same table at once keep both copies. `[[links]]` go by note title, which keeps exports readable and lets assistants write them. If two notes share a title, the link opens the one edited last.
 - **Time.** Tasks store a local date, a wall-clock time and an IANA zone. A 9am Sydney task stays at 9am across daylight-saving changes. A relative reminder moves with its task. An absolute reminder stays at its instant.
 - **Reminders.** The server checks every 15 seconds and sends encrypted Web Push messages. Its signing keys are generated once and kept in the database, so there's nothing to configure and restoring a backup keeps devices registered. Notification buttons carry a signed token that works for that one reminder for 3 days. The machine must stay running for reminders to arrive on time.
 - **Calendars.** The server downloads each link, expands events from 90 days back to 400 days ahead and stores them outside the synced records. Links must be https on a public host, and the address is checked at connection time, so a link can't reach the server's own network. Links are never sent back to the app.
 - **Records.** Tasks, notes, projects, filters, templates, habits, habit days and focus sessions all sync through the same pipeline. A habit day's ID is `habitId@date`, so two devices can't count it twice. Creating a focus session adds its minutes to the task inside the same change, so retries don't add them again. Sections live on their project as an ordered list, so if two offline devices both change one project's sections, the last change wins. Tasks are never lost: an unknown section shows as "No section".
-- **Offline.** A service worker caches the app. Data lives in IndexedDB, and changes queue in a durable outbox until the server acknowledges them. Revoking access is authoritative: a 401 stops sync, and local data stays on the device.
+- **Offline.** A service worker caches the app. Data lives in IndexedDB, and changes queue in a durable outbox until the server acknowledges them. A change and its queue entry are stored in one transaction. If the device can't store it, a banner says so and the app keeps trying. If the server refuses a change, it stays under *Settings → changes need attention* until you send it again or discard it.
+- **Signing in.** A device remembers whose data it holds (`margin.owner`). Signing back in to the same account sends only the changes made since and takes everything newer. A first sign-in compares each record and uploads only what the account lacks or has an older copy of. A different account replaces the data on the device, after asking. Revoking access is authoritative: a 401 stops sync, and local data stays on the device.
 
 ## Tests
 
 ```bash
-npm test                     # 65 unit/integration tests (domain, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 75 unit/integration tests (domain, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
@@ -99,6 +100,7 @@ MARGIN_DATA_DIR=… python3 e2e/calendar.py    # mouse and touch dragging, outsi
 MARGIN_DATA_DIR=… python3 e2e/organise.py    # sections, boards, filters, templates (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/notes.py       # formatting, note links, tables, folding (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/routines.py    # habits, focus timer, weekly review (fresh data dir, same one as the server)
+MARGIN_DATA_DIR=… python3 e2e/safety.py      # forces the situations that could lose a change (fresh data dir, same one as the server)
 python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offline reconnect (fresh data dir)
 ```
 
@@ -121,7 +123,7 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Search (in-app, plus server FTS5 for MCP) | Implemented, tested |
 | Accounts, sync, offline outbox, local→account upload keeping IDs, second device, offline edit + reconnect | Implemented, tested (browser + server) |
 | MCP server (Claude, ChatGPT, Claude Code) | Implemented, tested over HTTP with the official SDK client. Needs a public https URL, which depends on your hosting. |
-| Export JSON / CSV / Markdown; restore with preview and collision choice; server daily backups | Implemented; restore not yet automated-tested |
+| Export JSON / CSV / Markdown; restore with preview and collision choice; server daily backups | Implemented; restore checks the whole file first and is stored as one change; tested (browser) |
 | Dictation (browser Web Speech) with pause/resume, denied-permission handling, disclosure of where audio goes | Implemented; depends on browser support (Chrome, Edge, Safari) |
 | Text-file capture (.txt, .md, .eml, .csv, .html) | Implemented. Photos and PDFs are refused honestly. |
 | Reminders | Background push with **Done** and **Snooze 10 min**, turned on per device in Settings. Timed tasks remind at their start automatically. Sent once per device, retried on failure, up to 6 hours late. Tested (server, service worker and browser) with the external push service stubbed. iPhone and iPad need Margin on the Home Screen and don't show the buttons; tapping opens the task. |

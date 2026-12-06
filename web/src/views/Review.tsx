@@ -30,7 +30,8 @@ export function ReviewPage() {
   const pm = new Map(projects.map((p) => [p.id, p]));
   const s = useMemo(() => weekSummary(data, d.from, tz), [data.tasks, data.habits, data.habitDays, data.focus, d.from, tz]);
   const inbox = inboxView(tasks);
-  const { overdue } = todayView(tasks, today, archived, tz);
+  const tv = todayView(tasks, today, archived, tz);
+  const overdue = [...tv.overdue, ...tv.missed];
   const start = addDays(d.from, 7) < today ? today : addDays(d.from, 7);
   const end = addDays(weekStart(start), 6);
   const ahead = filterTasks(tasks, {}, today, archived).filter((t) => { const x = t.date || t.deadline; return !!x && x >= start && x <= end; });

@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react';
-import { blocksToMarkdown, COLLECTIONS, KINDS, newOp, type AnyRecord, type Kind, type RecordOf } from '@margin/shared';
-import { dispatch, mem, settings, toast, useData } from '../data/store';
+import { blocksToMarkdown, COLLECTIONS, KINDS, newOp, type AnyRecord, type Kind, type Op, type RecordOf } from '@margin/shared';
+import { dispatchAll, dropRejected, mem, outbox, retryRejected, settings, toast, useData, useRejected } from '../data/store';
 import { disablePush, enablePush, pushState, testPush } from '../data/push';
 import type { Calendar } from '../data/calendar';
 import { calColor } from './Calendar';
-import { account, api, dismissFailure, signIn, signOut, syncNow, unsyncedLocalCount, useSync } from '../data/sync';
+import { account, api, isOtherAccount, keptFor, signIn, signOut, syncNow, unsyncedLocalCount, useSync } from '../data/sync';
 
 export function Settings() {
   const data = useData();
   return (
     <div className="page">
       <header className="page-head"><h1>Settings</h1></header>
+      <RejectedCard />
       <SyncCard />
       <RemindersCard />
       <CalendarsCard />
@@ -25,11 +26,41 @@ export function Settings() {
   );
 }
 
+/** changes the server refused; they stay here until you decide */
+function RejectedCard() {
+  const list = useRejected();
+  if (!list.length) return null;
+  const name = (op: Op) => {
+    const [kind, id] = op.t === 'patchNote' || op.t === 'convert' || op.t === 'checkBlock' ? ['note', op.noteId] as const : op.t === 'unlink' ? ['task', op.taskId] as const : 'kind' in op ? [op.kind, op.id] as const : ['task', op.id] as const;
+    const r = mem.get(kind, id) as { title?: string; name?: string } | undefined;
+    const verb = op.t === 'delete' ? 'Deleting' : op.t === 'complete' ? 'Completing' : op.t === 'reopen' ? 'Reopening' : 'Changes to';
+    return `${verb} ${kind === 'habitDay' ? 'habit' : kind} “${r?.title || r?.name || 'Untitled'}”`;
+  };
+  return (
+    <div className="card" id="attention">
+      <h2>{list.length} change{list.length === 1 ? ' needs' : 's need'} attention</h2>
+      <p className="muted small">Your server didn’t accept {list.length === 1 ? 'this' : 'these'}. Nothing is thrown away until you choose.</p>
+      <ul className="tasks">
+        {list.map((r) => (
+          <li key={r.op.opId} className="task" style={{ flexWrap: 'wrap' }}>
+            <div className="body" style={{ flexBasis: 200 }}><div className="title">{name(r.op)}</div><div className="meta">{new Date(r.at).toLocaleString()} · {r.error}</div></div>
+            <div className="row">
+              <button className="btn" onClick={() => retryRejected(r.op.opId).catch((e) => toast(e.message))}>Try again</button>
+              <button className="btn" onClick={() => navigator.clipboard.writeText(JSON.stringify(r.op, null, 1)).then(() => toast('Copied'))}>Copy</button>
+              <button className="btn danger" onClick={() => confirm('Stop trying to send this change? Other devices won’t get it.') && dropRejected(r.op.opId)}>Discard</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function SyncCard() {
   const s = useSync();
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [server, setServer] = useState(account.server || location.origin);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(keptFor() || '');
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -38,32 +69,28 @@ function SyncCard() {
   const [upload, setUpload] = useState(true);
 
   useEffect(() => {
-    if (account.token) return;
+    if (account.token && s.state !== 'signed-out') return;
     fetch(server.replace(/\/$/, '') + '/api/auth/status').then((r) => r.json()).then((j) => { setNeedsSetup(j.needsSetup); if (j.needsSetup) setMode('signup'); }).catch(() => setNeedsSetup(null));
   }, [server]);
 
-  if (account.token) {
+  if (account.token && s.state !== 'signed-out') {
     return (
       <div className="card">
         <h2>Sync across devices</h2>
         <p>Signed in as <strong>{s.email || account.email}</strong> on <span className="code" style={{ padding: '2px 6px' }}>{account.server || location.origin}</span></p>
         <p className="muted small">Status: {labelFor(s.state)}{s.lastSyncAt ? ` · last synced ${new Date(s.lastSyncAt).toLocaleTimeString()}` : ''}</p>
         {s.message && <div className="notice">{s.message}</div>}
-        {s.failed.map((f, i) => (
-          <div key={f.op.opId} className="notice">
-            A change couldn’t be applied on the server ({f.error}). It’s still on this device.
-            <button className="btn" style={{ marginLeft: 8 }} onClick={() => dismissFailure(i)}>Dismiss</button>
-          </div>
-        ))}
         <div className="row" style={{ marginTop: 10 }}>
           <button className="btn" onClick={() => syncNow()}>Sync now</button>
           <button className="btn" onClick={() => signOut(true)}>Sign out, keep data here</button>
-          <button className="btn danger" onClick={() => confirm('Sign out and remove Margin data from this device? Your synced data stays on the server.') && signOut(false)}>Sign out and clear this device</button>
+          <button className="btn danger" onClick={() => confirm(`Sign out and remove Margin data from this device? Your synced data stays on the server.${outbox.count() ? ` ${outbox.count()} change${outbox.count() === 1 ? ' hasn’t' : 's haven’t'} synced yet and would be lost.` : ''}`) && signOut(false)}>Sign out and clear this device</button>
         </div>
       </div>
     );
   }
+  const kept = keptFor();
   const submit = async () => {
+    if (isOtherAccount(server, email) && !confirm(`This device still has ${kept}’s data. Signing in as ${email} removes it from this device${outbox.count() ? `, including ${outbox.count()} change${outbox.count() === 1 ? '' : 's'} that never synced` : ''}. To keep a copy, cancel and export it below first.`)) return;
     setBusy(true);
     setErr('');
     try {
@@ -78,6 +105,8 @@ function SyncCard() {
   return (
     <div className="card">
       <h2>Sync across devices</h2>
+      {s.state === 'signed-out' && <div className="notice">{s.message}</div>}
+      {kept && <div className="notice info">This device has {kept}’s data{outbox.count() ? ` and ${outbox.count()} change${outbox.count() === 1 ? '' : 's'} waiting to sync` : ''}. Sign in with that account to carry on.</div>}
       <p className="muted small">Right now everything is saved only in this browser. Connect to your Margin server to use the same notes and tasks on your phone, tablet and computer, and to connect Claude or ChatGPT.</p>
       <div className="seg" role="group" aria-label="Account">
         <button aria-pressed={mode === 'login'} onClick={() => setMode('login')}>Sign in</button>
@@ -90,7 +119,7 @@ function SyncCard() {
       <input id="s-email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
       <label htmlFor="s-pw">Password {mode === 'signup' && <span className="muted">(10+ characters)</span>}</label>
       <input id="s-pw" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
-      {local > 0 && (
+      {local > 0 && !kept && (
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--ink)' }}>
           <input type="checkbox" checked={upload} onChange={(e) => setUpload(e.target.checked)} />
           Upload the {local} item{local > 1 ? 's' : ''} on this device to the account (links and IDs are kept)
@@ -302,7 +331,31 @@ function download(name: string, text: string, type: string) {
 }
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
+/** refuse the whole file if any record in it is damaged, before touching anything */
+function readArchive(kind: Kind, list: unknown): unknown[] {
+  if (list === undefined) return []; // made before this kind existed
+  const text = (r: Record<string, unknown>, ...keys: string[]) => keys.every((k) => typeof r[k] === 'string');
+  const good = (r: Record<string, unknown>) => !!r && typeof r === 'object' && text(r, 'id', 'createdAt', 'updatedAt') && {
+    task: () => text(r, 'title') && Array.isArray(r.labels), note: () => text(r, 'title') && Array.isArray(r.blocks) && Array.isArray(r.tags) && r.blocks.every((b) => b && typeof b.id === 'string' && typeof b.text === 'string'),
+    project: () => text(r, 'name'), filter: () => text(r, 'name') && !!r.query, template: () => text(r, 'name') && Array.isArray(r.tasks) && Array.isArray(r.sections),
+    habit: () => text(r, 'name') && Array.isArray(r.days), habitDay: () => text(r, 'habitId', 'date'), focus: () => text(r, 'date') && typeof r.minutes === 'number',
+  }[kind]();
+  if (!Array.isArray(list)) throw new Error(`its ${COLLECTIONS[kind]} are damaged`);
+  const bad = list.filter((r) => !good(r)).length;
+  if (bad) throw new Error(`${bad} of its ${COLLECTIONS[kind]} are damaged. Nothing was changed`);
+  return list;
+}
+
 type Archive = { [K in Kind]: RecordOf<K>[] };
+
+function ServerBackup() {
+  const [b, setB] = useState<{ last: string | null; copies: number; bytes: number; freeBytes: number; error: string | null } | null>(null);
+  useEffect(() => { if (account.token) api('/api/backup').then(setB).catch(() => {}); }, []);
+  if (!b) return null;
+  const mb = (n: number) => `${n < 10e6 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)} MB`;
+  return b.error ? <div className="notice">The last server backup failed: {b.error}</div>
+    : <p className="small">Server backup: {b.last ? `${new Date(b.last).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · ${b.copies} cop${b.copies === 1 ? 'y' : 'ies'}, ${mb(b.bytes)}` : 'the first one runs a minute after the server starts'} · {mb(b.freeBytes)} free</p>;
+}
 
 function BackupCard() {
   const [preview, setPreview] = useState<Archive | null>(null);
@@ -318,18 +371,19 @@ function BackupCard() {
     download(`margin-tasks-${stamp}.csv`, rows.map((r) => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   };
   const exportMd = () => download(`margin-notes-${stamp}.md`, [...mem.notes.values()].filter((n) => !n.deletedAt).map((n) => blocksToMarkdown(n)).join('\n---\n\n'), 'text/markdown');
-  const apply = () => {
+  const [restoring, setRestoring] = useState(false);
+  const apply = async () => {
     if (!preview) return;
-    let n = 0;
-    const put = (kind: Kind, r: AnyRecord) => {
-      const exists = mem.get(kind, r.id);
-      if (exists && mode === 'skip') return;
+    const ops: Op[] = [];
+    for (const k of KINDS) for (const r of preview[k] as AnyRecord[]) {
+      if (mode === 'skip' && mem.get(k, r.id)) continue;
       const { rev: _r, ...fields } = r as any;
-      dispatch(newOp('put', { kind, id: r.id, fields }));
-      n++;
-    };
-    for (const k of KINDS) (preview[k] as AnyRecord[]).forEach((r) => put(k, r));
-    toast(`Restored ${n} item${n === 1 ? '' : 's'}`);
+      ops.push(newOp('put', { kind: k, id: r.id, fields }));
+    }
+    setRestoring(true);
+    const ok = await dispatchAll(ops); // stored as one change, so it can't stop half way
+    setRestoring(false);
+    if (ok) toast(`Restored ${ops.length} item${ops.length === 1 ? '' : 's'}`);
     setPreview(null);
   };
   const counts = (d: Archive) => {
@@ -339,7 +393,8 @@ function BackupCard() {
   return (
     <div className="card">
       <h2>Backup, export & restore</h2>
-      <p className="muted small">Exports run on this device and include everything stored here. {account.token ? 'Your server also keeps automatic daily database backups (see README).' : ''}</p>
+      <p className="muted small">Exports run on this device and include everything stored here. They don’t include connected calendars or assistant connections.</p>
+      <ServerBackup />
       <div className="row">
         <button className="btn" onClick={exportJson}>Full archive (.json)</button>
         <button className="btn" onClick={exportCsv}>Tasks (.csv)</button>
@@ -353,7 +408,8 @@ function BackupCard() {
         try {
           const j = JSON.parse(await f.text());
           if (j.format !== 'margin-archive') throw new Error('not a Margin archive');
-          setPreview(Object.fromEntries(KINDS.map((k) => [k, Array.isArray(j[COLLECTIONS[k]]) ? j[COLLECTIONS[k]] : []])) as unknown as Archive);
+          const parts = KINDS.map((k) => [k, readArchive(k, j[COLLECTIONS[k]])] as const);
+          setPreview(Object.fromEntries(parts) as unknown as Archive);
         } catch (err) { toast(`Couldn’t read that file: ${(err as Error).message}`); }
       }} />
       {preview && (() => { const c = counts(preview); return (
@@ -365,7 +421,7 @@ function BackupCard() {
               <label style={{ display: 'inline', marginLeft: 8 }}><input type="radio" checked={mode === 'replace'} onChange={() => setMode('replace')} /> replace with archive</label>
             </div>
           )}
-          <div className="row" style={{ marginTop: 8 }}><button className="btn primary" onClick={apply}>Restore</button><button className="btn" onClick={() => setPreview(null)}>Cancel</button></div>
+          <div className="row" style={{ marginTop: 8 }}><button className="btn primary" disabled={restoring} onClick={apply}>{restoring ? 'Restoring…' : 'Restore'}</button><button className="btn" onClick={() => setPreview(null)}>Cancel</button></div>
         </div>
       ); })()}
     </div>

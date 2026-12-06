@@ -21,6 +21,8 @@ export function todayView(tasks: Task[], today: string, archived: Set<string> = 
   const overdue: Task[] = [];
   const due: Task[] = [];
   const doneToday: Task[] = [];
+  /** planned for a later day, but the deadline has already gone */
+  const missed: Task[] = [];
   for (const t of tasks) {
     if (t.deletedAt || (t.projectId && archived.has(t.projectId))) continue;
     if (t.completedAt) {
@@ -32,10 +34,12 @@ export function todayView(tasks: Task[], today: string, archived: Set<string> = 
     const dl = t.deadline;
     if ((d && d < today) || (!d && dl && dl < today)) overdue.push(t);
     else if (d === today || (dl === today && (!d || d > today))) due.push(t);
+    else if (d && d > today && dl && dl < today) missed.push(t);
   }
   overdue.sort((a, b) => (dueDay(a)! < dueDay(b)! ? -1 : dueDay(a)! > dueDay(b)! ? 1 : sortTasks(a, b)));
   due.sort(sortTasks);
-  return { overdue, due, doneToday };
+  missed.sort((a, b) => (a.deadline! < b.deadline! ? -1 : a.deadline! > b.deadline! ? 1 : sortTasks(a, b)));
+  return { overdue, due, doneToday, missed };
 }
 
 export function upcomingView(tasks: Task[], today: string, days = 14) {

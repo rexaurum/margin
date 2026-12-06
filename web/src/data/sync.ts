@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { KINDS, newOp, type Op } from '@margin/shared';
-import { acceptRemote, getMeta, mem, outbox, setMeta, setSyncTrigger, settings, wipeLocal } from './store';
+import { acceptRemote, getMeta, mem, outbox, type Rejected, setMeta, setSyncTrigger, settings, wipeLocal } from './store';
 
 export type SyncState = 'local' | 'syncing' | 'synced' | 'offline' | 'error' | 'signed-out';
-interface Status { state: SyncState; lastSyncAt?: string; message?: string; email?: string; failed: { op: Op; error: string }[] }
+interface Status { state: SyncState; lastSyncAt?: string; message?: string; email?: string }
 
-let status: Status = { state: 'local', failed: [] };
+let status: Status = { state: 'local' };
 const ls = new Set<() => void>();
 const set = (s: Partial<Status>) => {
   status = { ...status, ...s };
@@ -63,13 +63,12 @@ export async function syncNow(): Promise<void> {
       if (!batch.length) break;
       const { results } = await api('/api/sync/push', { method: 'POST', body: JSON.stringify({ ops: batch.map((b) => b.op) }) });
       const done = new Set<string>();
-      const failed: Status['failed'] = [];
+      const refused: Rejected[] = [];
       for (const r of results) {
         done.add(r.opId);
-        if (!r.ok) failed.push({ op: batch.find((b) => b.op.opId === r.opId)!.op, error: r.error });
+        if (!r.ok) refused.push({ op: batch.find((b) => b.op.opId === r.opId)!.op, error: r.error, at: new Date().toISOString() });
       }
-      if (failed.length) set({ failed: [...status.failed, ...failed] });
-      await outbox.remove(done);
+      await outbox.settle(done, refused);
     }
     // pull
     let since = (await getMeta<number>('rev')) || 0;
@@ -108,6 +107,7 @@ export function startSync() {
   window.addEventListener('offline', () => set({ state: account.token ? 'offline' : 'local' }));
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncNow());
   setInterval(() => document.visibilityState === 'visible' && syncNow(), 30000);
+  if (account.token && account.email && !localStorage.getItem('margin.owner')) localStorage.setItem('margin.owner', ownerKey(account.server, account.email));
   set({ email: account.email });
   syncNow();
 }
@@ -118,21 +118,44 @@ export function unsyncedLocalCount() {
   return KINDS.reduce((n, k) => n + [...mem.map(k).values()].filter(fresh).length, 0);
 }
 
+/** whose data this device holds; it outlives signing out when the data is kept */
+const ownerKey = (server: string, email: string) => `${server.replace(/\/$/, '') || location.origin}|${email.trim().toLowerCase()}`;
+export const keptFor = () => localStorage.getItem('margin.owner')?.split('|')[1];
+export const isOtherAccount = (server: string, email: string) => { const o = localStorage.getItem('margin.owner'); return !!o && o !== ownerKey(server, email); };
+
 export async function signIn(mode: 'login' | 'signup', server: string, email: string, password: string, uploadLocal: boolean) {
+  const owner = ownerKey(server, email);
+  const before = localStorage.getItem('margin.owner');
+  localStorage.removeItem('margin.token'); // an ended session; its queue stays
   localStorage.setItem('margin.server', server.replace(/\/$/, ''));
   const r = await api(`/api/auth/${mode}`, { method: 'POST', body: JSON.stringify({ email, password, tz: settings.tz, locale: settings.locale }) });
-  if (!uploadLocal) await wipeLocal();
-  else {
-    // upload a snapshot of this device with existing IDs so links survive
-    await outbox.clear();
+  if (before === owner) {
+    // same account: carry on from where it stopped and send only what changed here since
+  } else if (before || !uploadLocal) {
+    await wipeLocal(); // another account's data never mixes in
+  } else {
+    // First time on this device. Send what the account doesn't have or has an older
+    // copy of, with existing IDs so links survive; anything newer there wins.
+    const there = new Map<string, string>();
+    for (let since = 0; ;) {
+      const page = await api(`/api/sync/pull?since=${since}`, { headers: { Authorization: `Bearer ${r.token}` } });
+      for (const x of page.records) there.set(`${x.kind}:${x.data.id}`, x.data.updatedAt);
+      since = page.rev;
+      if (!page.more) break;
+    }
     const ops: Op[] = [];
-    for (const k of KINDS) for (const r of mem.map(k).values()) ops.push(newOp('put', { kind: k, id: r.id, fields: strip(r) }));
+    for (const k of KINDS) for (const x of mem.map(k).values()) {
+      const theirs = there.get(`${k}:${x.id}`);
+      if (theirs === undefined || x.updatedAt > theirs) ops.push(newOp('put', { kind: k, id: x.id, fields: strip(x), ...(k === 'note' && theirs !== undefined ? { baseRev: x.rev ?? null } : {}) }));
+    }
+    await outbox.clear();
     await outbox.enqueue(ops);
+    await setMeta('rev', 0);
   }
+  localStorage.setItem('margin.owner', owner);
   localStorage.setItem('margin.token', r.token);
-  import('./push').then((p) => p.refreshPush());
   localStorage.setItem('margin.email', r.user.email);
-  await setMeta('rev', 0);
+  import('./push').then((p) => p.refreshPush());
   set({ email: r.user.email, message: undefined });
   await syncNow();
 }
@@ -146,10 +169,6 @@ export async function signOut(keepData: boolean) {
   try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* offline is fine */ }
   localStorage.removeItem('margin.token');
   localStorage.removeItem('margin.email');
-  if (!keepData) await wipeLocal();
-  set({ state: 'local', email: undefined });
-}
-
-export function dismissFailure(i: number) {
-  set({ failed: status.failed.filter((_, j) => j !== i) });
+  if (!keepData) { await wipeLocal(); localStorage.removeItem('margin.owner'); }
+  set({ message: undefined, state: 'local', email: undefined });
 }

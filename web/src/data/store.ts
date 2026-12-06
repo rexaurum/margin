@@ -74,68 +74,131 @@ export async function loadStore() {
   });
   mem.touched.clear();
   outboxCache = (await db.getAll('outbox')) as OutboxItem[];
+  rejected = (await db.get('meta', 'rejected')) || [];
   emit();
 }
 
-async function persistTouched() {
+// ---- saving -------------------------------------------------------------------
+// A change and its place in the sync queue are written together, so closing the
+// app at the wrong moment leaves both or neither.
+export interface OutboxItem { seq?: number; op: Op; /** couldn't be stored yet */ unsaved?: boolean; /** already dealt with by sync */ gone?: boolean }
+export interface Rejected { op: Op; error: string; at: string }
+let outboxCache: OutboxItem[] = [];
+let rejected: Rejected[] = [];
+let unsaved: OutboxItem[] = [];
+let saveError = '';
+let retry: ReturnType<typeof setTimeout> | undefined;
+
+async function save(items: OutboxItem[] = []): Promise<boolean> {
   const keys = [...mem.touched];
   mem.touched.clear();
-  if (!keys.length) return;
-  const tx = db.transaction('records', 'readwrite');
-  for (const k of keys) {
-    const [kind, ...rest] = k.split(':');
-    const rec = mem.get(kind as Kind, rest.join(':'));
-    if (rec) tx.store.put(rec, k);
+  if (!keys.length && !items.length) return true;
+  try {
+    const tx = db.transaction(['records', 'outbox'], 'readwrite');
+    const writes: Promise<unknown>[] = [];
+    for (const k of keys) {
+      const [kind, ...rest] = k.split(':');
+      const rec = mem.get(kind as Kind, rest.join(':'));
+      if (rec) writes.push(tx.objectStore('records').put(rec, k));
+    }
+    const ids: number[] = [];
+    items.forEach((it, i) => writes.push(tx.objectStore('outbox').add({ op: it.op }).then((n) => { ids[i] = n as number; })));
+    tx.commit(); // now, so it finishes even if the page is closing
+    await Promise.all([...writes, tx.done]);
+    items.forEach((it, i) => { it.seq = ids[i]; it.unsaved = false; });
+    const gone = items.filter((it) => it.gone);
+    if (gone.length) { const t = db.transaction('outbox', 'readwrite'); gone.forEach((it) => t.store.delete(it.seq!)); await t.done; }
+    if (saveError) { saveError = ''; emit(); }
+    return true;
+  } catch (e) {
+    console.error('save failed', e);
+    keys.forEach((k) => mem.touched.add(k));
+    items.forEach((it) => { it.unsaved = true; });
+    unsaved.push(...items);
+    saveError = (e as Error).name === 'QuotaExceededError' ? 'This device is out of storage, so your latest changes aren’t saved on it. Free up some space and keep Margin open.' : 'Your latest changes aren’t saved on this device yet. Keep Margin open while it tries again.';
+    emit();
+    clearTimeout(retry);
+    retry = setTimeout(() => { const again = unsaved.filter((i) => !i.gone); unsaved = []; save(again).then((ok) => ok && onLocalChange()); }, 4000);
+    return false;
   }
-  await tx.done;
 }
 
+/** '' when everything is stored */
+export const useSaveError = () => useSyncExternalStore(subscribe, () => saveError);
+export const useRejected = () => useSyncExternalStore(subscribe, () => rejected);
+
 // ---- outbox ---------------------------------------------------------------
-export interface OutboxItem { seq?: number; op: Op; inFlight?: boolean }
-let outboxCache: OutboxItem[] = [];
 export const outbox = {
-  items: () => outboxCache,
+  count: () => outboxCache.length,
+  /** ready to send: stored, or unable to be stored here at all */
+  items: () => outboxCache.filter((i) => i.seq != null || i.unsaved),
   async clear() {
     await db.clear('outbox');
     outboxCache = [];
   },
   async enqueue(ops: Op[]) {
-    const tx = db.transaction('outbox', 'readwrite');
-    for (const op of ops) {
-      const item: OutboxItem = { op };
-      item.seq = (await tx.store.add({ op })) as number;
-      outboxCache.push(item);
-    }
-    await tx.done;
+    const items = ops.map((op): OutboxItem => ({ op }));
+    outboxCache.push(...items);
+    if (!(await save(items))) throw new Error('This device couldn’t store the changes to upload.');
   },
-  async remove(opIds: Set<string>) {
-    const tx = db.transaction('outbox', 'readwrite');
-    for (const it of outboxCache) if (opIds.has(it.op.opId)) tx.store.delete(it.seq!);
+  /** the server has answered: drop what it took, and keep what it refused for the user to decide */
+  async settle(opIds: Set<string>, refused: Rejected[]) {
+    const done = outboxCache.filter((i) => opIds.has(i.op.opId));
+    done.forEach((i) => { i.gone = true; });
+    const next = [...rejected.filter((r) => !refused.some((x) => x.op.opId === r.op.opId)), ...refused];
+    const tx = db.transaction(['outbox', 'meta'], 'readwrite');
+    for (const it of done) if (it.seq != null) tx.objectStore('outbox').delete(it.seq);
+    if (refused.length) tx.objectStore('meta').put(next, 'rejected');
     await tx.done;
+    if (refused.length) rejected = next;
     outboxCache = outboxCache.filter((i) => !opIds.has(i.op.opId));
     emit();
   },
 };
 
+export async function retryRejected(opId: string) {
+  const r = rejected.find((x) => x.op.opId === opId);
+  if (!r) return;
+  applyOp(mem, r.op, { tz: settings.tz });
+  await outbox.enqueue([r.op]);
+  await dropRejected(opId);
+  onLocalChange();
+}
+export async function dropRejected(opId: string) {
+  const next = rejected.filter((x) => x.op.opId !== opId);
+  await db.put('meta', next, 'rejected');
+  rejected = next;
+  emit();
+}
+
 let onLocalChange: () => void = () => {};
 export function setSyncTrigger(fn: () => void) { onLocalChange = fn; }
 
-/** apply a change locally, persist it, queue it for sync */
+/**
+ * Changes are queued while signed in, and after signing out if this device kept
+ * an account's data, so signing back in sends exactly those. A device that never
+ * had an account keeps no queue; connecting one compares and uploads instead.
+ */
+const queueing = () => !!(localStorage.getItem('margin.token') || localStorage.getItem('margin.owner'));
+
+/** apply a change locally, store it, queue it for sync */
 export function dispatch(op: Op) {
   const r = applyOp(mem, op, { tz: settings.tz });
-  // local-only devices keep no outbox; connecting an account uploads a snapshot
-  const queue = !!localStorage.getItem('margin.token');
-  const item: OutboxItem = { op };
-  if (queue) outboxCache.push(item);
+  const items: OutboxItem[] = queueing() ? [{ op }] : [];
+  outboxCache.push(...items);
   emit();
-  (async () => {
-    await persistTouched();
-    if (queue) {
-      item.seq = (await db.add('outbox', { op })) as number;
-      onLocalChange();
-    }
-  })().catch((e) => console.error('persist failed', e));
+  save(items).then(() => items.length && onLocalChange());
   return r;
+}
+/** many changes stored as one: all of them or none. Resolves false if they couldn't be stored yet. */
+export async function dispatchAll(ops: Op[]): Promise<boolean> {
+  for (const op of ops) applyOp(mem, op, { tz: settings.tz });
+  const items = queueing() ? ops.map((op): OutboxItem => ({ op })) : [];
+  outboxCache.push(...items);
+  emit();
+  const ok = await save(items);
+  if (items.length) onLocalChange();
+  return ok;
 }
 
 /** called by sync with records from the server */
@@ -143,8 +206,9 @@ export async function acceptRemote(records: { kind: Kind; data: Rec }[]) {
   for (const r of records) mem.put(r.kind, r.data as never);
   // re-apply changes the server hasn't acknowledged yet
   for (const it of outboxCache) applyOp(mem, it.op, { tz: settings.tz });
-  await persistTouched();
   emit();
+  // without this the next pull would skip records that were never stored
+  if (!(await save())) throw new Error('this device couldn’t store the update');
 }
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
@@ -160,6 +224,8 @@ export async function wipeLocal() {
   await db.clear('meta');
   for (const k of KINDS) mem.map(k).clear();
   outboxCache = [];
+  unsaved = [];
+  rejected = [];
   emit();
 }
 
