@@ -66,7 +66,7 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
    - **Claude Code**: `claude mcp add --transport http margin https://…/mcp/mgn_m_…`
 3. Ask something like "What's on my Margin today?" or "Turn the action lines in my *Meeting minutes* note into tasks."
 
-**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task`, `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects`, `create_project`, `organise_project` (group or pin), `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
+**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `find_time` (free slots), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task` (also sets *Up next*), `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects`, `create_project`, `organise_project` (group or pin), `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
 
 Treat a connection address like a password, and revoke it in Settings if it leaks. Revoked tokens stop working immediately. Full OAuth for connectors is planned.
 
@@ -92,10 +92,11 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 ## Tests
 
 ```bash
-npm test                     # 78 unit/integration tests (domain, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 84 unit/integration tests (domain, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
+MARGIN_DATA_DIR=… python3 e2e/today.py       # up next, folded habits, finding time (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/calendar.py    # mouse and touch dragging, outside events (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/organise.py    # sections, boards, filters, templates (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/groups.py      # project groups, pins and search with 50 projects (fresh data dir, same one as the server)
@@ -129,13 +130,15 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Text-file capture (.txt, .md, .eml, .csv, .html) | Implemented. Photos and PDFs are refused honestly. |
 | Reminders | Background push with **Done** and **Snooze 10 min**, turned on per device in Settings. Timed tasks remind at their start automatically. Sent once per device, retried on failure, up to 6 hours late. Tested (server, service worker and browser) with the external push service stubbed. iPhone and iPad need Margin on the Home Screen and don't show the buttons; tapping opens the task. |
 | Overdue rescheduling | Move one task to today, or all to today, tomorrow, next week or a date, with one undo. Repeats keep their rhythm. Tested (browser) |
+| Up next | One chosen task at the top of Today, with *Start focus* and *Choose another*. Syncs. Goes away when it's done or moved to a later day. Tested (unit + server + browser) |
+| Find time | From a task: pick a length and see free slots in the next two weeks, around timed tasks and connected calendars, within chosen hours (remembered per device). One tap books it, with undo; the deadline never moves. Says when the calendar couldn't be checked. All-day events don't block time. Tested (unit + server + browser) |
 | Calendar | Day, 3-day, week and month. Drag tasks from the tray, between times and days, to all-day or off the calendar; drag the bottom edge to change the duration; tap a slot to add. Touch: hold, then drag. Keyboard: Alt + arrows. Later repeats show dashed and don't move. Tested with mouse and touch (browser) |
 | Outside calendars | Read-only Google, Outlook and iCloud events through private iCal links, refreshed every 15 minutes, with repeats, exceptions and time zones. The last copy stays when a refresh fails or the device is offline. Private feed of scheduled tasks for other calendar apps. Tested (unit + server); not yet tried with a live Google account. No two-way sync: that needs a Google Cloud project |
 | Project groups | One level of groups for projects: add, rename, reorder and remove them (projects are kept), choose a group's projects in one go, pin projects, search by project or group name, and filter by group. Closed groups are remembered per device. Tested with 50 projects (unit + browser) |
-| Project sections and boards | Each project shows as a list or a board. Add, rename, reorder and remove sections (tasks are kept). Boards: drag cards between and within columns, hold first on touch, Alt + arrows on a keyboard. Tested with mouse and touch (browser) |
+| Project sections and boards | Each project shows as a list or a board. Add, rename, reorder and remove sections (tasks are kept). Boards: drag cards between and within columns, hold first on touch, Alt + arrows on a keyboard, or *Move to* on each card. Phones show one full-width column at a time with a section picker. Tested with mouse and touch (browser) |
 | Saved filters | Built from date, deadline, priority, project, labels (with or without), words, sort and grouping, with a live count. Tasks added inside a filter pick up its project, label, date or priority. Tested (unit + browser) |
 | Templates | Save a project as a template, edit it, or start from a ready-made one. Dates are stored as days after a start date. Creates a new project or adds to an existing one, with undo. Tested (unit + browser) |
-| Habits | On certain days or a number of times a week, with streaks, a 12-week history you can correct, pausing, and a reminder that's skipped once it's ticked (with a Done button). Shown on Today. Tested (unit + server + browser) |
+| Habits | On certain days or a number of times a week, with streaks, a 12-week history you can correct, pausing, and a reminder that's skipped once it's ticked (with a Done button). Shown on Today, folded to one line once all are done. Tested (unit + server + browser) |
 | Focus timer | Sessions with breaks (longer after every fourth), pause, custom lengths, and a bar on every page. Time is added to the chosen task once, and can be removed. Runs from clock times, so closing the app loses nothing; the server sends the alert if reminders are on. One timer per device. Tested (unit + server + browser) |
 | Weekly review | Five steps: look back, Inbox, overdue, week ahead, finish. Saves a note tagged `weekly-review`. A half-done review stays on the device. Tested (unit + browser) |
 | Docker / Fly config | Clean build and production run verified; the Docker image itself is built by Fly on the first deploy |

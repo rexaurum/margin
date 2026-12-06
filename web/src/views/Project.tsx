@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { projectView, sectionOf, templateFromProject, uid, type Project, type Section, type Task } from '@margin/shared';
 import { actions, useData } from '../data/store';
@@ -122,25 +122,37 @@ function placeCard(id: string, col: Column, before: string | null) {
   actions.updateTask(id, { sectionId: col.id, order }, was >= 0 ? undefined : `Moved to ${col.name}`);
 }
 
+/** phones show one full column at a time */
+function useNarrow() {
+  const [on, set] = useState(() => matchMedia('(max-width: 699px)').matches);
+  useEffect(() => { const m = matchMedia('(max-width: 699px)'); const f = () => set(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
+  return on;
+}
+
 function Board({ p, columns, today, projects, pm }: { p: Project; columns: Column[]; today: string; projects: Project[]; pm: Map<string, Project> }) {
   const sel = useSelection();
   const root = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const { pickup, swallowClick } = usePickup(root);
+  const narrow = useNarrow();
+  const [at, setAt] = useState(0); // the column in view
+  const show = (i: number) => root.current?.children[i]?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', inline: 'center', block: 'nearest' });
   // the first column only matters when something is in it
-  const shown = columns.filter((c) => c.id || c.tasks.length || columns.length === 1 || drag);
+  const shown = columns.filter((c) => c.id || c.tasks.length || columns.length === 1 || (drag && !narrow));
   const latest = useRef(columns);
   latest.current = columns;
 
   const locate = (id: string, x: number, y: number): Drag['over'] => {
-    const z = zoneAt(root.current, x, y, '[data-col]');
+    // on a phone the column in view is the target, even from the gap at the screen's edge
+    const z = zoneAt(root.current, narrow ? innerWidth / 2 : x, y, '[data-col]');
     if (!z) return null;
     const before = [...z.querySelectorAll<HTMLElement>('[data-card]')].find((c) => { const r = c.getBoundingClientRect(); return c.dataset.card !== id && y < r.top + r.height / 2; });
     return { col: z.dataset.col || null, before: before?.dataset.card ?? null };
   };
   const start = (e: React.PointerEvent<HTMLElement>, t: Task) => {
-    if ((e.target as HTMLElement).closest('.check')) return;
+    if ((e.target as HTMLElement).closest('.check, .menu')) return;
     const w = e.currentTarget.offsetWidth;
+    let edgeSince = 0;
     const move = (x: number, y: number) => setDrag({ id: t.id, title: t.title, x, y, w, over: locate(t.id, x, y) });
     pickup(e, {
       move,
@@ -152,6 +164,20 @@ function Board({ p, columns, today, projects, pm }: { p: Project; columns: Colum
         const r = b.getBoundingClientRect(), v = m.getBoundingClientRect();
         const dx = x > r.right - 40 ? 9 : x < r.left + 40 ? -9 : 0;
         const dy = y > Math.min(v.bottom, innerHeight - 60) - 30 ? 7 : y < v.top + 80 ? -7 : 0;
+        if (narrow) {
+          // full-width columns: rest at the edge to turn to the next one, like a page
+          if (!dx) edgeSince = 0;
+          else if (!edgeSince) edgeSince = Date.now();
+          else if (Date.now() - edgeSince > 350) {
+            const cols = [...b.querySelectorAll<HTMLElement>('[data-col]')], step = b.children[0].clientWidth + 12;
+            const i = Math.round(b.scrollLeft / step) + Math.sign(dx);
+            if (cols[i]) show(i);
+            edgeSince = Date.now() + 500;
+          }
+          if (dy) m.scrollTop += dy;
+          if (dx || dy) move(x, y);
+          return;
+        }
         if (dx || dy) { b.scrollLeft += dx; m.scrollTop += dy; move(x, y); }
       },
     });
@@ -166,7 +192,14 @@ function Board({ p, columns, today, projects, pm }: { p: Project; columns: Colum
   };
 
   return (
-    <div className={`board${drag ? ' dragging' : ''}`} ref={root}>
+    <>
+    {narrow && (
+      <div className="board-tabs" role="group" aria-label="Section">
+        {shown.map((c, i) => <button key={c.id ?? 'none'} className="toggle" aria-pressed={i === at} onClick={() => show(i)}>{c.name} <span className="small">{c.tasks.length}</span></button>)}
+        <button className="toggle" aria-label="Add a section" aria-pressed={at === shown.length} onClick={() => show(shown.length)}>+</button>
+      </div>
+    )}
+    <div className={`board${drag ? ' dragging' : ''}`} ref={root} onScroll={narrow ? (e) => { const b = e.currentTarget, w = (b.children[0] as HTMLElement).offsetWidth + 12; setAt(Math.max(0, Math.min(shown.length, Math.round(b.scrollLeft / w)))); } : undefined}>
       {shown.map((c) => {
         const over = drag?.over && drag.over.col === c.id ? drag.over : null;
         return (
@@ -182,6 +215,7 @@ function Board({ p, columns, today, projects, pm }: { p: Project; columns: Colum
                       <span className="title">{t.title || 'Untitled'}</span>
                       <TaskMeta task={t} today={today} showProject={false} projects={pm} />
                     </button>
+                    {columns.length > 1 && <Menu label={`Move “${t.title}”`}>{columns.filter((k) => k !== c).map((k) => <button key={k.id ?? 'none'} onClick={() => placeCard(t.id, k, null)}>Move to {k.name}</button>)}</Menu>}
                   </div>
                 </li>
               ))}
@@ -194,5 +228,6 @@ function Board({ p, columns, today, projects, pm }: { p: Project; columns: Colum
       <div className="board-col new"><AddSection p={p} /></div>
       {drag && <div className="board-ghost" style={{ left: drag.x, top: drag.y, width: Math.min(drag.w, 240) }}>{drag.title}</div>}
     </div>
+    </>
   );
 }

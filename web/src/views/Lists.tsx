@@ -1,19 +1,25 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  addDays, formatDay, inboxView, plainText, MONTHS, search, todayView, toDate, upcomingView, WEEKDAYS,
+  addDays, formatDay, inboxView, plainText, MONTHS, search, todayView, toDate, upcomingView, upNext, WEEKDAYS,
   type Kind, type Note, type Project, type Task,
 } from '@margin/shared';
 import { actions, useData } from '../data/store';
 import { I } from '../ui/icons';
 import { InlineAdd, TaskList } from '../ui/tasks';
 import { TodayHabits } from './Habits';
+import { UpNext } from './UpNext';
 
 const pmapOf = (ps: Project[]) => new Map(ps.map((p) => [p.id, p]));
 
 export function Today() {
   const { tasks, projects, today, tz } = useData();
-  const v = useMemo(() => todayView(tasks, today, new Set(projects.filter((p) => p.archived).map((p) => p.id)), tz), [tasks, projects, today, tz]);
+  const { v, next } = useMemo(() => {
+    const archived = new Set(projects.filter((p) => p.archived).map((p) => p.id));
+    return { v: todayView(tasks, today, archived, tz), next: upNext(tasks, today, tz, archived) };
+  }, [tasks, projects, today, tz]);
+  const rest = (l: Task[]) => l.filter((t) => t.id !== next?.id); // it has its own place at the top
+  const overdue = rest(v.overdue), missed = rest(v.missed), due = rest(v.due);
   const pm = pmapOf(projects);
   const dt = toDate(today);
   const clear = !v.overdue.length && !v.due.length && !v.missed.length;
@@ -26,36 +32,38 @@ export function Today() {
         <Link to="/search" className="icon-btn" aria-label="Search"><I.search /></Link>
       </header>
       <InlineAdd defaults={{ date: today }} placeholder="Add a task for today" projects={projects} />
-      <TodayHabits />
-      {v.overdue.length > 0 && (
+      <UpNext next={next} open={[...v.overdue, ...v.missed, ...v.due]} today={today} projects={pm} />
+      <TodayHabits when="open" />
+      {overdue.length > 0 && (
         <section aria-labelledby="h-overdue">
-          <h2 className="group-title overdue" id="h-overdue">Overdue · {v.overdue.length}</h2>
-          <RescheduleBar ids={v.overdue.map((t) => t.id)} today={today} />
-          <TaskList tasks={v.overdue} today={today} projects={pm} action={(t) => (
+          <h2 className="group-title overdue" id="h-overdue">Overdue · {overdue.length}</h2>
+          <RescheduleBar ids={overdue.map((t) => t.id)} today={today} />
+          <TaskList tasks={overdue} today={today} projects={pm} action={(t) => (
             <button className="btn row-act" aria-label={`Move “${t.title}” to today`} onClick={() => actions.reschedule([t.id], today, 'today')}>Today</button>
           )} />
         </section>
       )}
-      {v.missed.length > 0 && (
+      {missed.length > 0 && (
         <section aria-labelledby="h-missed">
-          <h2 className="group-title overdue" id="h-missed">Past the deadline · {v.missed.length}</h2>
-          <TaskList tasks={v.missed} today={today} projects={pm} action={(t) => (
+          <h2 className="group-title overdue" id="h-missed">Past the deadline · {missed.length}</h2>
+          <TaskList tasks={missed} today={today} projects={pm} action={(t) => (
             <button className="btn row-act" aria-label={`Move “${t.title}” to today`} onClick={() => actions.reschedule([t.id], today, 'today')}>Today</button>
           )} />
         </section>
       )}
-      {v.due.length > 0 && (
+      {due.length > 0 && (
         <section aria-labelledby="h-today">
-          {(v.overdue.length > 0 || v.missed.length > 0) && <h2 className="group-title" id="h-today">Today · {v.due.length}</h2>}
-          <TaskList tasks={v.due} today={today} projects={pm} />
+          {(overdue.length > 0 || missed.length > 0) && <h2 className="group-title" id="h-today">Today · {due.length}</h2>}
+          <TaskList tasks={due} today={today} projects={pm} />
         </section>
       )}
-      {clear && (
+      {clear && !next && (
         <div className="empty">
           <I.paperclip />
           <div className="clear">Clear for today.</div>
         </div>
       )}
+      <TodayHabits when="done" />
       {v.doneToday.length > 0 && (
         <details>
           <summary>Done today · {v.doneToday.length}</summary>

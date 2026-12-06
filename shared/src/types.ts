@@ -87,6 +87,8 @@ export interface Task extends BaseRecord {
   /** remind again at this instant; cleared when the task is moved or repeats */
   snoozedUntil?: string | null;
   completedAt?: string | null;
+  /** when it was chosen as "Up next"; the latest choice counts */
+  nextAt?: string | null;
   /** completion records of a recurring series point back at the series task */
   seriesId?: ID | null;
   occurrence?: string | null;

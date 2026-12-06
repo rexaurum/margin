@@ -147,6 +147,17 @@ describe('server', () => {
       expect(await call('organise_project', { project: 'sungka' })).toContain('Give group or pinned');
     });
 
+    it('chooses what is next and finds free time', async () => {
+      const call = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })) as any).content[0].text as string;
+      const id = (await call('add_task', { title: 'Big one', date: '2099-03-02', time: '10:00', duration_minutes: 120 })).match(/id:(\S+)/)![1];
+      expect(await call('find_time', { duration_minutes: 60, from: '2099-03-02', earliest: '09:30', count: 2, days: 1 })).toMatch(/^2099-03-02 .* 12:00 to 13:00\n2099-03-02 .* 14:30 to 15:30$/);
+      expect(await call('find_time', { duration_minutes: 700, days: 1, from: '2099-03-02' })).toContain('No free slot');
+      await call('update_task', { id, date: null, time: null, up_next: true });
+      expect(await call('list_tasks', { view: 'today' })).toMatch(/^Up next: Big one/);
+      await call('update_task', { id, up_next: false });
+      expect(await call('list_tasks', { view: 'today' })).not.toContain('Up next');
+    });
+
     it('rejects requests without a valid assistant token', async () => {
       const r = await request(app).post('/mcp/nope').send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
       expect(r.status).toBe(401);

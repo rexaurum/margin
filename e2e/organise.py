@@ -76,8 +76,10 @@ with sync_playwright() as p:
         T('touchEnd'); ph.wait_for_timeout(400)
     left = lambda: ph.evaluate("document.querySelector('.board').scrollLeft")
     ph.evaluate("document.querySelector('.board').scrollLeft = 0"); touch((300, 400), (80, 400), 20); ph.wait_for_timeout(500); assert left() > 60; print('ok   swipe scrolls the board')
-    col('To do', ph).evaluate("e => e.scrollIntoView({inline: 'center', block: 'nearest'})"); ph.wait_for_timeout(300); s = mid(card('Pick a payment', ph)); touch(s, (350, s[1]), 420, 'o4-phone-board.png', 450)
-    wait('held card moves to a column off screen', lambda: 'Pick a payment service' not in column('Court website', 'To do'))
+    tabs = ph.get_by_role('group', name='Section'); tabs.get_by_role('button', name='To do').tap(); ph.wait_for_timeout(700); assert tabs.get_by_role('button', name='To do').get_attribute('aria-pressed') == 'true'
+    box = col('To do', ph).bounding_box(); assert box['x'] >= 0 and box['x'] + box['width'] <= 360 and box['width'] > 320; ph.screenshot(path=OUT + 'o4-phone-board.png'); print('ok   one full column')
+    ph.get_by_label('Move “Pick a payment service”').tap(); ph.locator('.menu[open]').get_by_role('button', name='Move to Done soon').tap(); wait('Move to', lambda: 'Pick a payment service' in column('Court website', 'Done soon'))
+    tabs.get_by_role('button', name='Doing').tap(); ph.wait_for_timeout(700); s = mid(card('Draw the logo', ph)); touch(s, (350, s[1]), 420, None, 1000); wait('a held card still reaches the next column', lambda: 'Draw the logo' in column('Court website', 'Done soon'))
     ph.get_by_role('button', name='List').click(); ph.wait_for_timeout(6500); assert fits(ph); ph.screenshot(path=OUT + 'o5-phone-list.png')
     ph.goto(URL + '/browse'); ph.get_by_role('link', name='Copy work').click(); ph.get_by_role('button', name='Edit', exact=True).click(); ph.wait_for_timeout(300); assert fits(ph); ph.screenshot(path=OUT + 'o6-phone-filter.png')
     ph.get_by_role('button', name='Cancel').click(); ph.get_by_label('Filter options').click(); ph.get_by_role('button', name='Move to Trash').click(); wait('filter in Trash', lambda: recs('filter') == [])

@@ -487,3 +487,23 @@ a.btn { text-decoration: none; color: var(--ink); }
 .proj-head > button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 4px; border: 0; background: none; text-align: left; } .proj-head b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; font-size: 16px; }
 .browse.inside { padding-left: 20px; } .choose { padding: 4px 0 12px; } .choose .btn.primary { margin-top: 10px; } .choose .row .btn.primary { margin-top: 0; }
 .menu-list { max-height: 60vh; overflow-y: auto; }
+
+/* ---- up next, find time, phone boards --------------------------------------- */
+.up-next { margin: 14px 0 6px; padding: 12px 14px 14px; border-radius: 14px; background: var(--accent-soft); border-left: 4px solid var(--accent); }
+.up-next .k { display: flex; align-items: center; justify-content: space-between; min-height: 32px; font-size: 13px; font-weight: 700; color: var(--accent); } .up-next .k .icon-btn { height: 32px; }
+.up-next .what { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; } .up-next .check { margin-top: 4px; }
+.up-next .body { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; } .up-next .title { font: 500 21px/1.25 'Newsreader Variable', serif; overflow-wrap: anywhere; }
+.up-next .meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 13px; color: var(--ink-2); } .up-next .meta span { display: inline-flex; align-items: center; gap: 3px; } .up-next .late { color: var(--p1); }
+.up-next .pick { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--divider); background: none; text-align: left; overflow-wrap: anywhere; } .up-next .pick + .row { margin-top: 10px; }
+.choose-next { margin: 8px 0 0 -10px; }
+.habits-done summary { gap: 8px; margin: 6px 0 0; } .habits-done summary svg { color: var(--ok); }
+.find-when { gap: 8px 16px; margin: 14px 0; font-size: 14px; } .find-when label { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; } .find-when input { border: 1px solid var(--divider); border-radius: 9px; background: var(--raised); padding: 6px 8px; min-height: 40px; }
+.find-when .between { flex-wrap: nowrap; min-width: 0; } .find-when .between input { min-width: 0; flex: 1 1 100px; padding: 6px; font-size: 14px; }
+.slot { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; margin-bottom: 8px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--divider); background: var(--raised); text-align: left; } .slot svg { flex: none; color: var(--accent); } .slot > span:nth-child(2) { flex: 1; } .slot:hover { border-color: var(--accent); }
+.find-time .late { color: var(--p1); }
+.board-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 8px; padding: 0 16px; } .board-tabs .toggle { flex: none; }
+.card-t .menu { margin: -6px -6px -6px 0; } .card-t .menu .icon-btn { width: 36px; height: 36px; }
+@media (max-width: 699px) {
+  .board { scroll-snap-type: x mandatory; scroll-padding: 0 16px; } .board.dragging { scroll-snap-type: none; }
+  .board-col { width: calc(100vw - 32px); scroll-snap-align: center; } .board-col.new { min-height: 60px; }
+}

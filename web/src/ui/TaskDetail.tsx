@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  addDays, describeRecurrence, effectiveReminders, formatDay, formatTime, snoozeInstant, instantToLocal, localToInstant, newOp, parseQuickAdd, reminderInstant, sectionOf, uid,
+  addDays, describeRecurrence, effectiveReminders, formatDay, formatTime, snoozeInstant, instantToLocal, localToInstant, newOp, parseQuickAdd, reminderInstant, sectionOf, uid, upNext,
   type Priority, type Project, type Reminder, type SnoozeChoice, type Task,
 } from '@margin/shared';
 import { actions, dispatch, getTask, mem, settings, useVersion } from '../data/store';
+import { FindTime } from './FindTime';
 import { pushActive } from '../data/push';
 import { I } from './icons';
 import { ProjectOptions } from './projects';
@@ -14,6 +15,7 @@ export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () 
   useVersion();
   const task = getTask(id);
   const nav = useNavigate();
+  const [finding, setFinding] = useState(false);
   const [title, setTitle] = useState(task?.title ?? '');
   const [desc, setDesc] = useState(task?.description ?? '');
   useEffect(() => { setTitle(task?.title ?? ''); setDesc(task?.description ?? ''); }, [id, task?.title, task?.description]);
@@ -29,14 +31,16 @@ export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () 
   const subtasks = [...mem.tasks.values()].filter((t) => t.parentId === task.id && !t.deletedAt);
   const pmap = new Map(projects.map((p) => [p.id, p]));
   const tz = task.tz || settings.tz;
+  const isNext = upNext([...mem.tasks.values()], today, settings.tz)?.id === task.id;
 
   return (
     <div className="detail-inner">
+      {finding && <FindTime task={task} onClose={() => setFinding(false)} />}
       <div className="detail-head">
         <button className="icon-btn" onClick={onClose} aria-label="Close task"><I.back /></button>
         <span className="muted small">{task.projectId ? pmap.get(task.projectId)?.name : 'Inbox'}</span>
         <span style={{ flex: 1 }} />
-        <button className="icon-btn" onClick={() => { const nid = actions.createTask({ ...strip(task), title: task.title + ' (copy)', source: null, completedAt: null }); nav(`?task=${nid}`, { replace: true }); }} aria-label="Duplicate" title="Duplicate">⧉</button>
+        <button className="icon-btn" onClick={() => { const nid = actions.createTask({ ...strip(task), title: task.title + ' (copy)', source: null, completedAt: null, nextAt: null }); nav(`?task=${nid}`, { replace: true }); }} aria-label="Duplicate" title="Duplicate">⧉</button>
         <button className="icon-btn" onClick={() => { actions.remove('task', task.id, task.title); onClose(); }} aria-label="Move to Trash" title="Move to Trash"><I.trash /></button>
       </div>
 
@@ -55,6 +59,8 @@ export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () 
         {[['Today', today], ['Tomorrow', addDays(today, 1)], ['Next week', addDays(today, ((8 - new Date(today).getUTCDay()) % 7) || 7)], ['No date', null]].map(([l, d]) => (
           <button key={l as string} className="btn" onClick={() => set({ date: d as string | null, ...(d ? {} : { time: null }) }, `Moved to ${l}`)}>{l}</button>
         ))}
+        {!task.completedAt && <button className="btn" onClick={() => setFinding(true)}><I.clock width={15} height={15} /> Find time</button>}
+        {!task.completedAt && <button className="btn" aria-pressed={isNext} onClick={() => actions.setNext(isNext ? null : task.id)}>{isNext ? 'Not next' : 'Do next'}</button>}
       </div>
 
       <div className="field">

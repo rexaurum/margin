@@ -13,21 +13,18 @@ export function useHabits() {
 }
 const streakText = (h: Habit, done: Set<string> | undefined, today: string) => { const s = habitStreak(h, done, today); return s.count > 1 ? `${s.count} ${s.unit}s in a row` : ''; };
 
-/** today's habits, above the task list */
-export function TodayHabits() {
+/** today's habits: above the tasks while some are left, one line below them once all are done */
+export function TodayHabits({ when }: { when: 'open' | 'done' }) {
   const { live, done, today } = useHabits();
   const due = live.filter((h) => habitDue(h, done.get(h.id), today));
-  if (!due.length) return null;
-  const n = due.filter((h) => done.get(h.id)?.has(today)).length;
+  const ticked = due.filter((h) => done.get(h.id)?.has(today)), left = due.filter((h) => !ticked.includes(h));
+  if (!due.length || (when === 'open') !== left.length > 0) return null;
+  const chip = (h: Habit) => { const on = ticked.includes(h); return <button key={h.id} className="habit-chip" aria-pressed={on} onClick={() => actions.markHabit(h.id, today, !on)}><span className="dot">{on && <I.check />}</span>{h.name}</button>; };
+  if (when === 'done') return <details className="habits-done"><summary><I.habit width={17} height={17} /> Habits done · {due.length}</summary><div className="habit-row">{ticked.map(chip)}</div></details>;
   return (
     <section aria-label="Habits">
-      <h2 className="group-title">Habits · {n} of {due.length}<Link to="/habits" className="act small">See all</Link></h2>
-      <div className="habit-row">
-        {due.map((h) => {
-          const on = !!done.get(h.id)?.has(today);
-          return <button key={h.id} className="habit-chip" aria-pressed={on} onClick={() => actions.markHabit(h.id, today, !on)}><span className="dot">{on && <I.check />}</span>{h.name}</button>;
-        })}
-      </div>
+      <h2 className="group-title">Habits · {ticked.length} of {due.length}<Link to="/habits" className="act small">See all</Link></h2>
+      <div className="habit-row">{due.map(chip)}</div>
     </section>
   );
 }

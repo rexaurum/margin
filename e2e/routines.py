@@ -33,7 +33,7 @@ with sync_playwright() as p:
     pg.locator('.heat button[title="Yesterday"]').tap(); pg.locator(f'.heat button:not([disabled])').nth(-3).tap(); pg.locator('.heat button[title="Today"]').tap(); pg.wait_for_selector('.stat-line:has-text("3 days in a row")'); assert fits(pg)
     pg.get_by_label('Remind me at').fill('06:30'); wait('habit saved with history', lambda: recs('habit')[0]['time'] == '06:30' and sum(d['done'] for d in recs('habitDay')) == 3, pg); pg.screenshot(path=OUT + 'h1-habit.png')
     pg.get_by_label('All habits').tap(); pg.get_by_label('Add a habit').fill('Read 10 pages'); pg.keyboard.press('Enter'); pg.get_by_label('How often').select_option('times'); pg.get_by_label('Times a week').select_option('2'); pg.get_by_label('All habits').tap(); pg.wait_for_selector('text=0 of 2'); assert fits(pg); pg.screenshot(path=OUT + 'h2-habits.png')
-    pg.goto(URL + '/'); pg.locator('.habit-chip', has_text='Read 10').tap(); pg.wait_for_selector('text=Habits · 2 of 2'); wait('ticked from Today', lambda: sum(d['done'] for d in recs('habitDay')) == 4, pg)
+    pg.goto(URL + '/'); pg.locator('.habit-chip', has_text='Read 10').tap(); pg.wait_for_selector('text=Habits done · 2'); wait('ticked from Today', lambda: sum(d['done'] for d in recs('habitDay')) == 4, pg)
     # --- focus ---
     for t in ['Write the report', 'Tidy the desk']: pg.get_by_label('Add a task for today').fill(t); pg.keyboard.press('Enter')
     pg.screenshot(path=OUT + 'h3-today.png')
@@ -57,6 +57,6 @@ with sync_playwright() as p:
     pg.get_by_role('button', name='Save review').tap(); pg.wait_for_selector('.editor'); n = lambda: next(x for x in recs('note') if 'weekly-review' in x['tags']); wait('review saved as a note', lambda: {'Slept **well**', 'Book the venue', 'Write the report', 'Focused for 58 min'} <= {x['text'] for x in n()['blocks']}, pg); pg.clock.run_for(7000); pg.screenshot(path=OUT + 'h9-note.png')
     # --- desktop, second device ---
     d = b.new_context(viewport={'width': 1280, 'height': 820}, timezone_id='Australia/Sydney', locale='en-AU'); dp = d.new_page(); signin(dp, False); dp.goto(URL + '/habits'); dp.wait_for_selector('.habit:has-text("3 days in a row")'); dp.screenshot(path=OUT + 'h10-desktop.png')
-    dp.locator('.habit-name', has_text='Read 10').click(); dp.get_by_label('Habit options').click(); dp.get_by_role('button', name='Pause this habit').click(); dp.wait_for_selector('text=Paused. Its history'); dp.wait_for_timeout(800); dp.goto(URL + '/'); dp.wait_for_selector('text=Habits · 1 of 1'); print('ok   synced and paused')
+    dp.locator('.habit-name', has_text='Read 10').click(); dp.get_by_label('Habit options').click(); dp.get_by_role('button', name='Pause this habit').click(); dp.wait_for_selector('text=Paused. Its history'); dp.wait_for_timeout(800); dp.goto(URL + '/'); dp.wait_for_selector('text=Habits done · 1'); print('ok   synced and paused')
     b.close()
 print('ERRORS:', errors); assert not errors

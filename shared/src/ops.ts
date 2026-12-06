@@ -158,7 +158,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         // ticked, undone and ticked again is a new completion; a late copy of the first one isn't
         if (before && !(before.deletedAt && at >= before.deletedAt)) return { changed, note: 'already completed' };
         store.put('task', {
-          ...task, id: recId, seriesId: task.id, occurrence: occ, recurrence: null, reminders: [], snoozedUntil: null,
+          ...task, id: recId, seriesId: task.id, occurrence: occ, recurrence: null, reminders: [], snoozedUntil: null, nextAt: null,
           completedAt: at, createdAt: at, updatedAt: at, rev: undefined,
         });
         changed.push({ kind: 'task', id: recId });
@@ -168,7 +168,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         store.put('task', {
           ...task, date: next, deadline: task.deadline && shift ? addDays(task.deadline, shift) : task.deadline,
           recurrence: task.recurrence.mode === 'fixed' ? { ...task.recurrence, anchor: task.recurrence.anchor || occ } : task.recurrence,
-          snoozedUntil: null, updatedAt: at,
+          snoozedUntil: null, nextAt: null, updatedAt: at,
         });
         changed.push({ kind: 'task', id: task.id });
         return { changed };

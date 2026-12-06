@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
-  addDays, expandGroups, groupOf, liveGroups, projectTree, backlinksTo, blockMarkdown, plainText, describeRecurrence, eventItems, filterTasks, fromMin, describeHabit, describeQuery, doneDates, formatDuration, habitDayId, habitDue, habitStreak, habitWeek, isActive, reviewMarkdown, weekStart, weekSummary, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
+  addDays, findSlots, taskItems, upNext, expandGroups, groupOf, liveGroups, projectTree, backlinksTo, blockMarkdown, plainText, describeRecurrence, eventItems, filterTasks, fromMin, describeHabit, describeQuery, doneDates, formatDuration, habitDayId, habitDue, habitStreak, habitWeek, isActive, reviewMarkdown, weekStart, weekSummary, planTemplate, sectionOf, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
   todayView, uid, upcomingView, type Note, type Op, type Project, type Task,
 } from '@margin/shared';
 import { allRecords, applyOps, ftsSearch, getRecord, type DB } from './db';
@@ -125,6 +125,27 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     return text(items.map((i) => `${i.date} ${i.startMin == null ? 'all day' : `${fromMin(i.startMin)}–${i.endMin >= 1440 ? '24:00' : fromMin(i.endMin)}`} · ${i.event.title}${i.event.location ? ` · at ${i.event.location}` : ''}`).join('\n'));
   });
 
+  server.registerTool('find_time', {
+    title: 'Find free time', description: 'Free slots around the user’s timed tasks and connected calendars, in their time zone. Book one with update_task (date, time, duration_minutes). All-day events don’t block a day.',
+    inputSchema: {
+      duration_minutes: z.number().int().min(5).max(720),
+      from: z.string().optional().describe('First day, YYYY-MM-DD (default today)'),
+      days: z.number().int().min(1).max(31).default(7),
+      earliest: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default('08:00'),
+      latest: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default('21:00'),
+      count: z.number().int().min(1).max(20).default(5),
+    },
+    annotations: { readOnlyHint: true },
+  }, async (a) => {
+    const from = a.from || today();
+    if (!isValidDate(from)) return fail('from must be YYYY-MM-DD');
+    const to = addDays(from, a.days - 1), min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+    const away = new Set([...projects().values()].filter((p) => p.archived).map((p) => p.id));
+    const busy = [...eventItems(eventsBetween(db, user.id, from, to, user.tz), from, to, user.tz), ...taskItems(allRecords(db, user.id, 'task').filter((t) => !t.completedAt), from, to, user.tz, away)];
+    const slots = findSlots(busy, { duration: a.duration_minutes, from, days: a.days, start: min(a.earliest), end: min(a.latest), tz: user.tz, now: Date.now(), count: a.count });
+    return text(slots.map((x) => `${x.date} (${formatDay(x.date, today())}) ${fromMin(x.startMin)} to ${fromMin(x.endMin)}`).join('\n') || 'No free slot that long in those days and hours.');
+  });
+
   server.registerTool('list_tasks', {
     title: 'List tasks',
     description: 'List open tasks for a view: today (incl. overdue), inbox, upcoming, project, filter (one the user saved), or completed.',
@@ -144,7 +165,8 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     if (view === 'today') {
       const v = todayView(tasks, t0, undefined, user.tz);
       list = [...v.overdue, ...v.missed, ...v.due];
-      head = `Today ${t0}: ${v.overdue.length} overdue, ${v.due.length} due${v.missed.length ? `, ${v.missed.length} planned for later but past the deadline` : ''}`;
+      const next = upNext(tasks, t0, user.tz);
+      head = `${next ? `Up next: ${next.title} (id:${next.id})\n` : ''}Today ${t0}: ${v.overdue.length} overdue, ${v.due.length} due${v.missed.length ? `, ${v.missed.length} planned for later but past the deadline` : ''}`;
     } else if (view === 'inbox') list = inboxView(tasks);
     else if (view === 'upcoming') list = upcomingView(tasks, t0).days.flatMap((d) => d.tasks);
     else if (view === 'project') {
@@ -216,6 +238,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
       section: z.string().nullable().optional().describe('Existing section of the task’s project, or null for none'),
       labels: z.array(z.string()).optional(),
       description: z.string().optional(),
+      up_next: z.boolean().optional().describe('Make this the one task shown first on Today, or take it off'),
     },
   }, async (a) => {
     const t = getRecord(db, user.id, 'task', a.id);
@@ -223,6 +246,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     const f: Record<string, unknown> = {};
     for (const k of ['title', 'date', 'time', 'deadline', 'priority', 'labels', 'description'] as const) if (a[k] !== undefined) f[k] = a[k];
     if (a.duration_minutes !== undefined) f.durationMin = a.duration_minutes;
+    if (a.up_next !== undefined) f.nextAt = a.up_next ? new Date().toISOString() : null;
     if (a.project !== undefined) f.projectId = a.project === null ? null : findProject(a.project, false);
     if (a.section !== undefined) f.sectionId = a.section === null ? null : findSection(a.section, (a.project === undefined ? t.projectId : f.projectId) as string | null);
     run([newOp('put', { kind: 'task', id: a.id, fields: f })]);

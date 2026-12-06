@@ -12,25 +12,31 @@ interface Cached { owner: string; from: string; to: string; events: CalEvent[]; 
 let cache: Cached | null = null;
 const owner = () => `${account.server}|${account.email}`;
 
-export function useEvents(from: string, to: string): { events: CalEvent[]; calendars: Calendar[] } {
-  const [, redraw] = useState(0);
+export type EventsState = 'loading' | 'ok' | 'old' | 'none';
+
+/** events for a range. state: 'old' = showing a saved copy that may miss days, 'none' = no account */
+export function useEvents(from: string, to: string): { events: CalEvent[]; calendars: Calendar[]; state: EventsState } {
+  const [mine, setMine] = useState<Cached | null>(null);
+  const [failed, setFailed] = useState(false);
   const { lastSyncAt } = useSync(); // follows the normal sync rhythm
   useEffect(() => {
     if (!account.token) return;
     let live = true;
-    const put = (c: Cached) => { cache = c; if (live) redraw((n) => n + 1); };
     (async () => {
       if (!cache) {
         const saved = await getMeta<Cached>('calendar');
-        if (saved && saved.owner === owner() && !cache) put(saved);
+        if (saved && saved.owner === owner()) { cache ||= saved; if (live) setMine((m) => m ?? saved); }
       }
       const r = await api(`/api/calendars/events?from=${from}&to=${to}`);
-      if (!live) return;
       const c = { owner: owner(), from, to, ...r } as Cached;
-      put(c);
+      cache = c;
+      if (live) { setMine(c); setFailed(false); }
       await setMeta('calendar', c);
-    })().catch(() => { /* offline: keep showing the saved copy */ });
+    })().catch(() => { if (live) setFailed(true); /* offline: keep showing the saved copy */ });
     return () => { live = false; };
   }, [from, to, lastSyncAt]);
-  return account.token && cache?.owner === owner() ? cache : { events: [], calendars: [] };
+  if (!account.token) return { events: [], calendars: [], state: 'none' };
+  const fits = (c: Cached | null) => !!c && c.owner === owner() && c.from === from && c.to === to;
+  const best = fits(mine) ? mine : fits(cache) ? cache : [mine, cache].find((c) => c?.owner === owner()) ?? null;
+  return { events: best?.events ?? [], calendars: best?.calendars ?? [], state: failed ? 'old' : fits(best) ? 'ok' : 'loading' };
 }
