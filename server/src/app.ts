@@ -7,10 +7,11 @@ import { allRecords, applyOps, currentSeq, pull, type DB } from './db';
 import { hashPassword, issueToken, rateLimit, requireAuth, verifyPassword, type AuthedRequest } from './auth';
 import { mcpHandler } from './mcp';
 import { createPush } from './push';
+import { createCalendar } from './calendar';
 
-export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush> }
+export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush>; calendar?: ReturnType<typeof createCalendar> }
 
-export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }) }: AppOptions) {
+export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }), calendar = createCalendar(db, { publicUrl }) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -101,11 +102,12 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
 
   // --- background reminders -----------------------------------------------
   app.use('/api/push', push.router);
+  app.use('/api/calendars', calendar.router);
 
   // --- tokens for assistants / API ----------------------------------------
   app.get('/api/tokens', auth, (req, res) => {
     const u = (req as AuthedRequest).user;
-    res.json({ tokens: db.prepare(`SELECT id, kind, name, created_at AS createdAt, last_used_at AS lastUsedAt FROM tokens WHERE user_id=? AND revoked_at IS NULL AND kind != 'session' ORDER BY created_at DESC`).all(u.id) });
+    res.json({ tokens: db.prepare(`SELECT id, kind, name, created_at AS createdAt, last_used_at AS lastUsedAt FROM tokens WHERE user_id=? AND revoked_at IS NULL AND kind NOT IN ('session','feed') ORDER BY created_at DESC`).all(u.id) });
   });
   app.post('/api/tokens', auth, json, (req, res) => {
     const u = (req as AuthedRequest).user;

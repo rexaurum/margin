@@ -17,8 +17,8 @@ export function verifyPassword(pw: string, stored: string): boolean {
 }
 const sha = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 
-export function issueToken(db: DB, userId: string, kind: 'session' | 'mcp' | 'api', name: string) {
-  const token = `mgn_${kind === 'session' ? 's' : kind === 'mcp' ? 'm' : 'a'}_${crypto.randomBytes(24).toString('base64url')}`;
+export function issueToken(db: DB, userId: string, kind: 'session' | 'mcp' | 'api' | 'feed', name: string) {
+  const token = `mgn_${kind === 'session' ? 's' : kind === 'mcp' ? 'm' : kind === 'feed' ? 'f' : 'a'}_${crypto.randomBytes(24).toString('base64url')}`;
   const id = crypto.randomUUID();
   db.prepare(`INSERT INTO tokens (id,user_id,kind,name,hash,created_at) VALUES (?,?,?,?,?,?)`).run(id, userId, kind, name, sha(token), new Date().toISOString());
   return { id, token };

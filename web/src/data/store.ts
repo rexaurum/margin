@@ -211,6 +211,17 @@ export const actions = {
     dispatch(newOp('put', { kind: 'task', id, fields }));
     if (label) toast(label, () => dispatch(newOp('put', { kind: 'task', id, fields: prev })));
   },
+  /** place one task on the calendar (or take it off), with undo */
+  schedule(id: string, to: { date: string | null; time: string | null; durationMin?: number }, label: string) {
+    const t = mem.tasks.get(id);
+    if (!t) return;
+    const fields: Partial<Task> = { ...to, ...(to.time ? { tz: settings.tz } : {}) };
+    if (to.date && t.recurrence?.mode === 'fixed' && !t.recurrence.anchor && t.date && t.date !== to.date) fields.recurrence = { ...t.recurrence, anchor: t.date };
+    const prev: Record<string, unknown> = { snoozedUntil: t.snoozedUntil ?? null };
+    for (const k of Object.keys(fields)) prev[k] = (t as any)[k] ?? null;
+    dispatch(newOp('put', { kind: 'task', id, fields }));
+    toast(label, () => dispatch(newOp('put', { kind: 'task', id, fields: prev })));
+  },
   /** move several tasks at once, with one undo */
   reschedule(ids: string[], date: string, label: string) {
     const undo: (() => void)[] = [];

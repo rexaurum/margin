@@ -6,10 +6,11 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
-  blocksToMarkdown, describeRecurrence, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
+  addDays, blocksToMarkdown, describeRecurrence, eventItems, fromMin, isValidDate, formatDay, inboxView, markdownToBlocks, newOp, parseQuickAdd, todayIn,
   todayView, uid, upcomingView, type Note, type Op, type Project, type Task,
 } from '@margin/shared';
 import { allRecords, applyOps, ftsSearch, getRecord, type DB } from './db';
+import { eventsBetween } from './calendar';
 import { bearer, userForToken, type User } from './auth';
 
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
@@ -77,6 +78,24 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     if (!t || t.deletedAt) return fail('Task not found');
     const body = [fmtTask(t, projects(), today()), t.description ? `\n${t.description}` : '', t.source ? `\nSource line (note ${t.source.noteTitle ?? t.source.noteId}): "${t.source.excerpt}"` : ''].join('');
     return text(JSON.stringify({ id, title: t.title, text: body, url: link('task', t.id), metadata: { completed: !!t.completedAt } }));
+  });
+
+  server.registerTool('list_events', {
+    title: 'List calendar events',
+    description: 'Read-only events from the calendars the user connected to Margin (Google, Outlook, iCloud), in their time zone. Use with list_tasks to plan a day or find free time.',
+    inputSchema: {
+      from: z.string().optional().describe('First day, YYYY-MM-DD (default today)'),
+      days: z.number().int().min(1).max(31).default(1),
+    },
+    annotations: { readOnlyHint: true },
+  }, async ({ from, days }) => {
+    const start = from || today();
+    if (!isValidDate(start)) return fail('from must be YYYY-MM-DD');
+    const end = addDays(start, days - 1);
+    const items = eventItems(eventsBetween(db, user.id, start, end, user.tz), start, end, user.tz)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.startMin ?? -1) - (b.startMin ?? -1)));
+    if (!items.length) return text(`No calendar events from ${start} to ${end}.`);
+    return text(items.map((i) => `${i.date} ${i.startMin == null ? 'all day' : `${fromMin(i.startMin)}–${i.endMin >= 1440 ? '24:00' : fromMin(i.endMin)}`} · ${i.event.title}${i.event.location ? ` · at ${i.event.location}` : ''}`).join('\n'));
   });
 
   server.registerTool('list_tasks', {

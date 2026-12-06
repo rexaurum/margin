@@ -87,7 +87,7 @@ export function TaskList({ tasks, today, projects, showProject = true, action }:
 }
 
 /** inline add field with live chips; defaults let views pre-fill date/project */
-export function InlineAdd({ defaults = {}, placeholder = 'Add a task', projects }: { defaults?: Partial<Task>; placeholder?: string; projects: Project[] }) {
+export function InlineAdd({ defaults = {}, placeholder = 'Add a task', projects, autoFocus, onDone }: { autoFocus?: boolean; onDone?: () => void; defaults?: Partial<Task>; placeholder?: string; projects: Project[] }) {
   const [text, setText] = useState('');
   const [literal, setLiteral] = useState<[number, number][]>([]);
   const parsed = text.trim() ? parseQuickAdd(text, { today: todayLocal(), locale: settings.locale, projects: projects.filter((p) => !p.deletedAt), literal }) : null;
@@ -97,22 +97,23 @@ export function InlineAdd({ defaults = {}, placeholder = 'Add a task', projects 
     if (parsed.projectName) projectId = actions.createProject(parsed.projectName);
     actions.createTask({
       ...defaults, title: parsed.title, projectId,
-      date: parsed.date ?? defaults.date ?? null, time: parsed.time ?? null, durationMin: parsed.durationMin ?? null,
+      date: parsed.date ?? defaults.date ?? null, time: parsed.time ?? (parsed.date && parsed.date !== defaults.date ? null : defaults.time ?? null), durationMin: parsed.durationMin ?? defaults.durationMin ?? null,
       deadline: parsed.deadline ?? null, recurrence: parsed.recurrence ?? null, labels: [...(defaults.labels || []), ...parsed.labels],
       priority: parsed.priority,
     });
     setText('');
     setLiteral([]);
+    onDone?.();
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); save(); }
-    if (e.key === 'Escape') { setText(''); setLiteral([]); }
+    if (e.key === 'Escape') { setText(''); setLiteral([]); onDone?.(); }
   };
   return (
     <div>
       <div className="add-inline">
         <I.plus />
-        <input value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value) setLiteral([]); }} onKeyDown={onKey} placeholder={placeholder} aria-label={placeholder} enterKeyHint="done" />
+        <input autoFocus={autoFocus} value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value) setLiteral([]); }} onKeyDown={onKey} placeholder={placeholder} aria-label={placeholder} enterKeyHint="done" />
         {text && <button className="btn primary" onClick={save} disabled={!parsed?.title}>Add</button>}
       </div>
       {parsed && parsed.tokens.length > 0 && <div style={{ padding: '6px 0 4px 30px' }}><Chips parsed={parsed} onLiteral={(s) => setLiteral([...literal, s])} /></div>}

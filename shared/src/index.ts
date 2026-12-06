@@ -7,3 +7,4 @@ export * from './ops';
 export * from './views';
 export * from './markdown';
 export * from './reminders';
+export * from './calendar';
