@@ -429,3 +429,51 @@ details > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; font-
   .app:has(.format-bar) .bottom-nav { display: none; }
 }
 .backlinks { margin: 28px 0 0 34px; }
+
+/* ---- habits, focus, review ------------------------------------------------- */
+a.btn { text-decoration: none; color: var(--ink); }
+.group-title a.act { font-weight: 500; }
+.habit-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 4px; }
+.habit-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 9px; border-radius: 99px; border: 1px solid var(--divider); background: var(--raised); overflow-wrap: anywhere; text-align: left; }
+.habit-chip .dot { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--ok); display: grid; place-items: center; }
+.habit-chip[aria-pressed='true'] { color: var(--ink-2); } .habit-chip[aria-pressed='true'] .dot { background: var(--ok); color: var(--paper); }
+.week-nav { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.week-nav button:disabled { opacity: .3; }
+.habit { padding: 12px 0; border-bottom: 1px solid var(--divider); }
+.habit-name { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: var(--ink); text-decoration: none; min-height: 30px; }
+.habit-name .title { font-weight: 600; overflow-wrap: anywhere; } .habit-name .small { flex: none; }
+.habit-week { display: flex; justify-content: space-between; max-width: 420px; }
+.day { display: grid; justify-items: center; gap: 3px; min-width: 42px; padding: 4px 0; border: 0; background: none; font-size: 12px; color: var(--ink-2); }
+.day i { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--ok); display: grid; place-items: center; }
+.day.off i { border-style: dotted; border-color: var(--p4); } .day:disabled i { opacity: .3; }
+.day[aria-pressed='true'] i { background: var(--ok); border: 2px solid var(--ok); color: var(--paper); }
+.day.now span { color: var(--accent); font-weight: 700; }
+.stat-line { font-size: 16px; margin: 4px 0 12px; } .stat-line b { font: 500 30px 'Newsreader Variable', serif; }
+.heat { display: flex; gap: 4px; margin-bottom: 18px; }
+.heat > div { flex: 1; max-width: 30px; display: grid; gap: 4px; } .heat span { font-size: 11px; height: 16px; white-space: nowrap; overflow: visible; width: 0; }
+.heat button { width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 5px; background: color-mix(in srgb, var(--ink) 11%, var(--paper)); }
+.heat button.off { background: color-mix(in srgb, var(--ink) 4%, var(--paper)); } .heat button:disabled { opacity: .35; }
+.heat button[aria-pressed='true'] { background: var(--ok); }
+.focus-bar { display: flex; gap: 10px; align-items: center; margin: 8px 0 0; padding: 8px 14px; border-radius: 12px; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-size: 14px; }
+.focus-bar b { font-variant-numeric: tabular-nums; } .focus-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-bar.break { background: var(--ok); color: var(--paper); }
+.main.full .focus-bar { flex: none; margin: 8px 12px 0; }
+.focus-dial { position: relative; width: min(250px, 68vw); margin: 6px auto 12px; }
+.focus-dial svg { display: block; width: 100%; } .focus-dial circle { fill: none; stroke: var(--divider); stroke-width: 7; }
+.focus-dial .on { stroke: var(--accent); stroke-linecap: butt; } .focus-dial.break .on { stroke: var(--ok); }
+.focus-dial .mid { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.focus-dial .time { font: 500 52px/1.1 'Newsreader Variable', serif; font-variant-numeric: tabular-nums; }
+.focus-task { text-align: center; font-size: 17px; margin: 0 0 14px; overflow-wrap: anywhere; }
+.focus-setup { display: grid; gap: 12px; max-width: 420px; margin: 0 auto; }
+.focus-setup select, .focus-setup input { border: 1px solid var(--divider); border-radius: 10px; background: var(--raised); padding: 8px 10px; min-height: 44px; width: 100%; }
+.focus-setup input { width: 72px; } .focus-setup p { margin: 0; }
+.btn.big { min-height: 52px; justify-content: center; font-size: 17px; }
+.bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; max-width: 520px; }
+.bars div { display: grid; justify-items: center; gap: 4px; font-size: 12px; color: var(--ink-2); } .bars b { font-weight: 400; } .bars span { white-space: nowrap; }
+.bars i { width: 100%; max-width: 38px; min-height: 2px; border-radius: 5px 5px 0 0; background: var(--accent); }
+.steps { display: flex; gap: 6px; margin-bottom: 14px; } .steps button { flex: 1; height: 24px; padding: 0; border: 0; background: none; } .steps button::before { content: ''; display: block; height: 5px; border-radius: 3px; background: var(--divider); } .steps .on::before { background: var(--accent); }
+.stats { display: flex; gap: 10px; margin: 10px 0; } .stats div { flex: 1; padding: 12px; border-radius: 12px; background: var(--paper-2); } .stats b { display: block; font: 500 22px/1.2 'Newsreader Variable', serif; } .stats span { font-size: 13px; color: var(--ink-2); }
+.plain { list-style: none; margin: 0; padding: 0; } .plain li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--divider); } .plain .muted { flex: none; font-size: 13.5px; }
+.star[aria-pressed='true'] { color: var(--p1); } .star[aria-pressed='true'] svg { fill: currentColor; }
+.review-q { display: block; margin: 16px 0 6px; font-weight: 600; }
+.filter-edit textarea { width: 100%; border: 1px solid var(--divider); border-radius: 10px; background: var(--raised); padding: 10px 12px; resize: vertical; }

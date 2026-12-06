@@ -66,7 +66,7 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
    - **Claude Code**: `claude mcp add --transport http margin https://…/mcp/mgn_m_…`
 3. Ask something like "What's on my Margin today?" or "Turn the action lines in my *Meeting minutes* note into tasks."
 
-**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `list_tasks`, `add_task` (accepts natural language), `update_task`, `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects`, `create_project`, `list_filters`, `list_templates`, `use_template`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
+**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `list_tasks`, `add_task` (accepts natural language), `update_task`, `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects`, `create_project`, `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
 
 Treat a connection address like a password, and revoke it in Settings if it leaks. Revoked tokens stop working immediately. Full OAuth for connectors is planned.
 
@@ -85,19 +85,20 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 - **Time.** Tasks store a local date, a wall-clock time and an IANA zone. A 9am Sydney task stays at 9am across daylight-saving changes. A relative reminder moves with its task. An absolute reminder stays at its instant.
 - **Reminders.** The server checks every 15 seconds and sends encrypted Web Push messages. Its signing keys are generated once and kept in the database, so there's nothing to configure and restoring a backup keeps devices registered. Notification buttons carry a signed token that works for that one reminder for 3 days. The machine must stay running for reminders to arrive on time.
 - **Calendars.** The server downloads each link, expands events from 90 days back to 400 days ahead and stores them outside the synced records. Links must be https on a public host, and the address is checked at connection time, so a link can't reach the server's own network. Links are never sent back to the app.
-- **Records.** Tasks, notes, projects, filters and templates all sync through the same pipeline. Sections live on their project as an ordered list, so if two offline devices both change one project's sections, the last change wins. Tasks are never lost: an unknown section shows as "No section".
+- **Records.** Tasks, notes, projects, filters, templates, habits, habit days and focus sessions all sync through the same pipeline. A habit day's ID is `habitId@date`, so two devices can't count it twice. Creating a focus session adds its minutes to the task inside the same change, so retries don't add them again. Sections live on their project as an ordered list, so if two offline devices both change one project's sections, the last change wins. Tasks are never lost: an unknown section shows as "No section".
 - **Offline.** A service worker caches the app. Data lives in IndexedDB, and changes queue in a durable outbox until the server acknowledges them. Revoking access is authoritative: a 401 stops sync, and local data stays on the device.
 
 ## Tests
 
 ```bash
-npm test                     # 56 unit/integration tests (domain, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 64 unit/integration tests (domain, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/calendar.py    # mouse and touch dragging, outside events (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/organise.py    # sections, boards, filters, templates (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/notes.py       # formatting, note links, tables, folding (fresh data dir, same one as the server)
+MARGIN_DATA_DIR=… python3 e2e/routines.py    # habits, focus timer, weekly review (fresh data dir, same one as the server)
 python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offline reconnect (fresh data dir)
 ```
 
@@ -130,6 +131,9 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Project sections and boards | Each project shows as a list or a board. Add, rename, reorder and remove sections (tasks are kept). Boards: drag cards between and within columns, hold first on touch, Alt + arrows on a keyboard. Tested with mouse and touch (browser) |
 | Saved filters | Built from date, deadline, priority, project, labels (with or without), words, sort and grouping, with a live count. Tasks added inside a filter pick up its project, label, date or priority. Tested (unit + browser) |
 | Templates | Save a project as a template, edit it, or start from a ready-made one. Dates are stored as days after a start date. Creates a new project or adds to an existing one, with undo. Tested (unit + browser) |
+| Habits | On certain days or a number of times a week, with streaks, a 12-week history you can correct, pausing, and a reminder that's skipped once it's ticked (with a Done button). Shown on Today. Tested (unit + server + browser) |
+| Focus timer | Sessions with breaks (longer after every fourth), pause, custom lengths, and a bar on every page. Time is added to the chosen task once, and can be removed. Runs from clock times, so closing the app loses nothing; the server sends the alert if reminders are on. One timer per device. Tested (unit + server + browser) |
+| Weekly review | Five steps: look back, Inbox, overdue, week ahead, finish. Saves a note tagged `weekly-review`. A half-done review stays on the device. Tested (unit + browser) |
 | Docker / Fly config | Clean build and production run verified; the Docker image itself is built by Fly on the first deploy |
 
 **Planned (build order 2–3):** table layout; note templates; extraction rules; two-way Google/Outlook calendar sync; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, workload and reports, Project Health; automations with approvals; OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.

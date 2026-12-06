@@ -6,7 +6,7 @@ import { openDB, type IDBPDatabase } from 'idb';
 import { useSyncExternalStore } from 'react';
 import {
   applyOp, deviceTz, newOp, todayIn, uid,
-  planTemplate, type AnyRecord, type Filter, type Kind, type Note, type Op, type Project, type RecordOf, type Store, type Task, type Template,
+  habitDayId, instantToLocal, KINDS, planTemplate, type AnyRecord, type Filter, type FocusSession, type Habit, type HabitDay, type Kind, type Note, type Op, type Project, type RecordOf, type Store, type Task, type Template,
 } from '@margin/shared';
 
 type Rec = AnyRecord;
@@ -17,15 +17,21 @@ class MemStore implements Store {
   projects = new Map<string, Project>();
   filters = new Map<string, Filter>();
   templates = new Map<string, Template>();
+  habits = new Map<string, Habit>();
+  habitDays = new Map<string, HabitDay>();
+  focus = new Map<string, FocusSession>();
   touched = new Set<string>();
-  private map(kind: Kind): Map<string, Rec> {
-    return { task: this.tasks, note: this.notes, project: this.projects, filter: this.filters, template: this.templates }[kind] as Map<string, Rec>;
+  /** undefined for a record type from a newer version of the app */
+  map(kind: Kind): Map<string, Rec> {
+    return { task: this.tasks, note: this.notes, project: this.projects, filter: this.filters, template: this.templates, habit: this.habits, habitDay: this.habitDays, focus: this.focus }[kind] as Map<string, Rec>;
   }
   get<K extends Kind>(kind: K, id: string) {
     return this.map(kind).get(id) as RecordOf<K> | undefined;
   }
   put<K extends Kind>(kind: K, rec: RecordOf<K>) {
-    this.map(kind).set(rec.id, rec as Rec);
+    const m = this.map(kind);
+    if (!m) return;
+    m.set(rec.id, rec as Rec);
     this.touched.add(`${kind}:${rec.id}`);
   }
 }
@@ -152,7 +158,7 @@ export async function wipeLocal() {
   await db.clear('records');
   await db.clear('outbox');
   await db.clear('meta');
-  mem.tasks.clear(); mem.notes.clear(); mem.projects.clear(); mem.filters.clear(); mem.templates.clear();
+  for (const k of KINDS) mem.map(k).clear();
   outboxCache = [];
   emit();
 }
@@ -173,6 +179,9 @@ export function useData() {
     projects: [...mem.projects.values()],
     filters: [...mem.filters.values()],
     templates: [...mem.templates.values()],
+    habits: [...mem.habits.values()],
+    habitDays: [...mem.habitDays.values()],
+    focus: [...mem.focus.values()],
     tz: settings.tz,
     today: todayIn(settings.tz),
   };
@@ -271,11 +280,21 @@ export const actions = {
     dispatch(newOp('put', { kind: 'project', id, fields }));
     if (label) toast(label, () => dispatch(newOp('put', { kind: 'project', id, fields: prev })));
   },
-  /** create or change a filter or template */
-  save<K extends 'filter' | 'template'>(kind: K, id: string | null, fields: Partial<RecordOf<K>>) {
-    const rid = id || uid(kind === 'filter' ? 'f_' : 'm_');
+  /** create or change a filter, template or habit */
+  save<K extends 'filter' | 'template' | 'habit'>(kind: K, id: string | null, fields: Partial<RecordOf<K>>) {
+    const rid = id || uid({ filter: 'f_', template: 'm_', habit: 'h_' }[kind]);
     dispatch(newOp('put', { kind, id: rid, fields: fields as Record<string, unknown> }));
     return rid;
+  },
+  markHabit(habitId: string, date: string, done: boolean) {
+    dispatch(newOp('put', { kind: 'habitDay', id: habitDayId(habitId, date), fields: { habitId, date, done } }));
+  },
+  /** log time spent; it's added to the task once, whichever device sends it */
+  logTime(id: string, taskId: string | null, startedAt: number, minutes: number) {
+    if (minutes < 1 || mem.focus.has(id)) return false;
+    const t = taskId ? mem.tasks.get(taskId) : undefined;
+    dispatch(newOp('put', { kind: 'focus', id, fields: { taskId: t ? taskId : null, title: t?.title, date: instantToLocal(startedAt, settings.tz).date, startedAt: new Date(startedAt).toISOString(), minutes } }));
+    return true;
   },
   /** returns the project the tasks went to */
   useTemplate(t: Template, to: { newProject: string } | { projectId: string }, start: string) {

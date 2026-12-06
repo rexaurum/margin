@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { newOp, type Note, type Op } from '@margin/shared';
+import { KINDS, newOp, type Op } from '@margin/shared';
 import { acceptRemote, getMeta, mem, outbox, setMeta, setSyncTrigger, settings, wipeLocal } from './store';
 
 export type SyncState = 'local' | 'syncing' | 'synced' | 'offline' | 'error' | 'signed-out';
@@ -115,8 +115,7 @@ export function startSync() {
 /** records on this device that the server has never seen */
 export function unsyncedLocalCount() {
   const fresh = (r: { rev?: number }) => r.rev == null;
-  return [...mem.tasks.values()].filter(fresh).length + [...mem.notes.values()].filter(fresh).length + [...mem.projects.values()].filter(fresh).length
-    + [...mem.filters.values()].filter(fresh).length + [...mem.templates.values()].filter(fresh).length;
+  return KINDS.reduce((n, k) => n + [...mem.map(k).values()].filter(fresh).length, 0);
 }
 
 export async function signIn(mode: 'login' | 'signup', server: string, email: string, password: string, uploadLocal: boolean) {
@@ -127,11 +126,7 @@ export async function signIn(mode: 'login' | 'signup', server: string, email: st
     // upload a snapshot of this device with existing IDs so links survive
     await outbox.clear();
     const ops: Op[] = [];
-    for (const p of mem.projects.values()) ops.push(newOp('put', { kind: 'project', id: p.id, fields: strip(p) }));
-    for (const n of mem.notes.values()) ops.push(newOp('put', { kind: 'note', id: n.id, fields: strip(n) as Partial<Note> }));
-    for (const t of mem.tasks.values()) ops.push(newOp('put', { kind: 'task', id: t.id, fields: strip(t) }));
-    for (const f of mem.filters.values()) ops.push(newOp('put', { kind: 'filter', id: f.id, fields: strip(f) }));
-    for (const t of mem.templates.values()) ops.push(newOp('put', { kind: 'template', id: t.id, fields: strip(t) }));
+    for (const k of KINDS) for (const r of mem.map(k).values()) ops.push(newOp('put', { kind: k, id: r.id, fields: strip(r) }));
     await outbox.enqueue(ops);
   }
   localStorage.setItem('margin.token', r.token);

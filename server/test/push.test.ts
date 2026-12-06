@@ -113,6 +113,31 @@ describe('background reminders', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM push_subs').get()).toEqual({ n: 0 });
   });
 
+  it('reminds about a habit until it is ticked, and Done ticks it', async () => {
+    const push1 = (kind: string, id: string, fields: object) => request(app).post('/api/sync/push').set(auth).send({ ops: [{ t: 'put', kind, id, opId: `o${n++}`, at: new Date(T0).toISOString(), fields }] });
+    await push1('habit', 'h1', { name: 'Run', time: '15:00' });
+    await push1('habit', 'h2', { name: 'Stretch', time: '15:00' });
+    await push1('habitDay', 'h2@2026-12-07', { habitId: 'h2', date: '2026-12-07', done: true });
+    vi.setSystemTime(T0 + 60 * MIN);
+    await push.tick(); await push.tick();
+    expect(sent.map((s) => [s.payload.title, s.payload.actions])).toEqual([['Run', ['done']]]);
+    expect((await act(sent[0].payload.act, 'snooze')).body.unchanged).toBe(true);
+    expect((await act(sent[0].payload.act, 'done')).body).toEqual({ ok: true });
+    expect(await task('h1@2026-12-07')).toMatchObject({ habitId: 'h1', done: true });
+  });
+
+  it('sends a focus timer alert on time, unless cancelled or too late', async () => {
+    const timer = (id: string, min: number) => request(app).post('/api/push/timer').set(auth).send({ id, at: T0 + min * MIN, title: 'Focus session done', body: 'Break' });
+    expect((await timer('a', 25)).status).toBe(200);
+    await timer('b', 30); await timer('c', 5);
+    await request(app).delete('/api/push/timer/b').set(auth);
+    for (const bad of [timer('x y', 5), timer('d', -5), timer('d', 9999)]) expect((await bad).status).toBe(400);
+    await push.tick(T0 + 24 * MIN); // "c" ended 19 minutes ago: no use now
+    expect(sent).toHaveLength(0);
+    await push.tick(T0 + 25 * MIN); await push.tick(T0 + 31 * MIN);
+    expect(sent.map((s) => [s.payload.title, s.payload.act])).toEqual([['Focus session done', undefined]]);
+  });
+
   it('builds an encrypted, signed request with the stored keys', () => {
     const { publicKey, privateKey } = JSON.parse((db.prepare(`SELECT value FROM meta WHERE key='vapid'`).get() as any).value);
     const ecdh = crypto.createECDH('prime256v1');

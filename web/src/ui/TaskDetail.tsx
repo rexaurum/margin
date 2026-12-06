@@ -246,10 +246,11 @@ function TimeField({ task, onSet }: { task: Task; onSet: (f: Partial<Task>) => v
         <label className="small muted" htmlFor="f-act">Actual</label>
         <input id="f-act" type="number" min={0} style={{ width: 72 }} value={task.actualMin ?? ''} onChange={(e) => onSet({ actualMin: e.target.value ? Number(e.target.value) : null })} />
         {startedAt ? (
-          <button className="btn" onClick={() => { onSet({ actualMin: (task.actualMin || 0) + Math.max(1, running) }); localStorage.removeItem(key); setStartedAt(null); }}>Stop · {running}m</button>
+          <button className="btn" onClick={() => { actions.logTime(`tt_${task.id}_${startedAt}`, task.id, startedAt, Math.max(1, running)); localStorage.removeItem(key); setStartedAt(null); }}>Stop · {running}m</button>
         ) : (
           <button className="btn" onClick={() => { const n = Date.now(); localStorage.setItem(key, String(n)); setStartedAt(n); }}>Start timer</button>
         )}
+        {!startedAt && !task.completedAt && <Link className="btn" to={`/focus?for=${encodeURIComponent(task.id)}`}>Focus</Link>}
       </div>
     </div>
   );

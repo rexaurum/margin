@@ -7,6 +7,7 @@ import {
 import { actions, useData } from '../data/store';
 import { I } from '../ui/icons';
 import { InlineAdd, TaskList } from '../ui/tasks';
+import { TodayHabits } from './Habits';
 
 const pmapOf = (ps: Project[]) => new Map(ps.map((p) => [p.id, p]));
 
@@ -25,6 +26,7 @@ export function Today() {
         <Link to="/search" className="icon-btn" aria-label="Search"><I.search /></Link>
       </header>
       <InlineAdd defaults={{ date: today }} placeholder="Add a task for today" projects={projects} />
+      <TodayHabits />
       {v.overdue.length > 0 && (
         <section aria-labelledby="h-overdue">
           <h2 className="group-title overdue" id="h-overdue">Overdue · {v.overdue.length}</h2>
@@ -57,7 +59,7 @@ export function Today() {
 }
 
 /** move every overdue task in one tap */
-function RescheduleBar({ ids, today }: { ids: string[]; today: string }) {
+export function RescheduleBar({ ids, today }: { ids: string[]; today: string }) {
   const [picking, setPicking] = useState(false);
   const monday = addDays(today, (8 - toDate(today).getUTCDay()) % 7 || 7);
   const go = (date: string, label: string) => actions.reschedule(ids, date, label);
@@ -212,13 +214,14 @@ export function Completed() {
 }
 
 export function Trash() {
-  const { tasks, notes, projects, filters, templates } = useData();
+  const { tasks, notes, projects, filters, templates, habits } = useData();
   const items: { kind: Kind; id: string; title: string; at: string }[] = [
     ...tasks.filter((t) => t.deletedAt && !t.seriesId).map((t) => ({ kind: 'task' as const, id: t.id, title: t.title, at: t.deletedAt! })),
     ...notes.filter((n) => n.deletedAt).map((n) => ({ kind: 'note' as const, id: n.id, title: n.title || 'Untitled note', at: n.deletedAt! })),
     ...projects.filter((p) => p.deletedAt).map((p) => ({ kind: 'project' as const, id: p.id, title: p.name, at: p.deletedAt! })),
     ...filters.filter((f) => f.deletedAt).map((f) => ({ kind: 'filter' as const, id: f.id, title: f.name, at: f.deletedAt! })),
     ...templates.filter((t) => t.deletedAt).map((t) => ({ kind: 'template' as const, id: t.id, title: t.name, at: t.deletedAt! })),
+    ...habits.filter((h) => h.deletedAt).map((h) => ({ kind: 'habit' as const, id: h.id, title: h.name, at: h.deletedAt! })),
   ].sort((a, b) => (b.at > a.at ? 1 : -1));
   return (
     <div className="page">
@@ -244,6 +247,9 @@ export function Browse() {
       <nav className="browse" aria-label="Browse">
         <Link to="/inbox"><I.inbox /> Inbox</Link>
         <Link to="/search"><I.search /> Search</Link>
+        <Link to="/habits"><I.habit /> Habits</Link>
+        <Link to="/focus"><I.focus /> Focus timer</Link>
+        <Link to="/review"><I.review /> Weekly review</Link>
         <Link to="/projects"><I.projects /> Projects</Link>
         {projects.filter((p) => !p.deletedAt && !p.archived).map((p) => <Link key={p.id} to={`/projects/${p.id}`} style={{ paddingLeft: 36 }}># {p.name}</Link>)}
         <Link to="/filters"><I.filter /> Filters</Link>

@@ -7,7 +7,7 @@ import { plainText } from './inline';
 import { mergeBlocks } from './merge';
 import { nextAfterCompletion } from './recurrence';
 import { normalizeQuery } from './filters';
-import type { AnyRecord, Block, Filter, Kind, Note, NotePatch, Op, Project, Store, Task, Template } from './types';
+import type { AnyRecord, Block, Filter, FocusSession, Habit, HabitDay, Kind, Note, NotePatch, Op, Project, Store, Task, Template } from './types';
 
 export function uid(prefix = ''): string {
   const r = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -49,6 +49,17 @@ export function blankFilter(id: string, at: string, fields: Partial<Filter> = {}
 }
 export function blankTemplate(id: string, at: string, fields: Partial<Template> = {}): Template {
   return { id, name: 'Template', sections: [], tasks: [], order: Date.parse(at) || 0, createdAt: at, updatedAt: at, deletedAt: null, ...fields };
+}
+
+export function blankHabit(id: string, at: string, fields: Partial<Habit> = {}): Habit {
+  return { id, name: 'Habit', days: [0, 1, 2, 3, 4, 5, 6], order: Date.parse(at) || 0, createdAt: at, updatedAt: at, deletedAt: null, ...fields };
+}
+/** focus time counts towards its task once, however often the change is sent */
+function addTime(store: Store, f: FocusSession, sign: 1 | -1, at: string, changed: ApplyResult['changed']) {
+  const t = f.taskId ? store.get('task', f.taskId) : undefined;
+  if (!t || !f.minutes) return;
+  store.put('task', { ...t, actualMin: Math.max(0, (t.actualMin || 0) + sign * f.minutes), updatedAt: at });
+  changed.push({ kind: 'task', id: t.id });
 }
 
 const PROTECTED = new Set(['id', 'createdAt', 'rev']);
@@ -100,7 +111,11 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
       else if (op.kind === 'note') next = blankNote(op.id, at, fields as Partial<Note>);
       else if (op.kind === 'filter') next = blankFilter(op.id, at, fields as Partial<Filter>);
       else if (op.kind === 'template') next = blankTemplate(op.id, at, fields as Partial<Template>);
+      else if (op.kind === 'habit') next = blankHabit(op.id, at, fields as Partial<Habit>);
+      else if (op.kind === 'habitDay') next = { id: op.id, createdAt: at, updatedAt: at, deletedAt: null, done: false, ...fields } as HabitDay;
+      else if (op.kind === 'focus') next = { id: op.id, createdAt: at, updatedAt: at, deletedAt: null, minutes: 0, startedAt: at, ...fields } as FocusSession;
       else next = blankProject(op.id, at, fields as Partial<Project>);
+      if (op.kind === 'focus' && !cur && !next.deletedAt) addTime(store, next as FocusSession, 1, at, changed);
       store.put(op.kind, next as never);
       changed.push({ kind: op.kind, id: op.id });
       // a renamed note keeps its linked tasks' source titles fresh
@@ -123,6 +138,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
       const deletedAt = op.t === 'delete' ? cur.deletedAt || at : null;
       if ((cur.deletedAt || null) === deletedAt) return { changed };
       store.put(op.kind, { ...cur, deletedAt, updatedAt: at } as never);
+      if (op.kind === 'focus') addTime(store, cur as FocusSession, deletedAt ? -1 : 1, at, changed);
       changed.push({ kind: op.kind, id: op.id });
       return { changed };
     }
