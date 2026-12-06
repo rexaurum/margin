@@ -82,14 +82,16 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 - **Linked tasks.** A converted line gets the task ID `tb_<blockId>`, so reopening the preview or retrying can't make a second task. Completing a task ticks the line, and ticking the line completes the task. If the line is deleted, the task keeps a source excerpt.
 - **Notes sync per block.** Each edited block carries its previous text. If two devices change the same block, both versions are kept and the app asks which one to use. Every server version of a note is stored, so you can restore it from *Version history*.
 - **Time.** Tasks store a local date, a wall-clock time and an IANA zone. A 9am Sydney task stays at 9am across daylight-saving changes. A relative reminder moves with its task. An absolute reminder stays at its instant.
+- **Reminders.** The server checks every 15 seconds and sends encrypted Web Push messages. Its signing keys are generated once and kept in the database, so there's nothing to configure and restoring a backup keeps devices registered. Notification buttons carry a signed token that works for that one reminder for 3 days. The machine must stay running for reminders to arrive on time.
 - **Offline.** A service worker caches the app. Data lives in IndexedDB, and changes queue in a durable outbox until the server acknowledges them. Revoking access is authoritative: a 401 stops sync, and local data stays on the device.
 
 ## Tests
 
 ```bash
-npm test                     # 21 unit/integration tests (domain, sync, merge, MCP over HTTP)
+npm test                     # 29 unit/integration tests (domain, sync, merge, push, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
+MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
 python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offline reconnect (fresh data dir)
 ```
 
@@ -113,10 +115,11 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Export JSON / CSV / Markdown; restore with preview and collision choice; server daily backups | Implemented; restore not yet automated-tested |
 | Dictation (browser Web Speech) with pause/resume, denied-permission handling, disclosure of where audio goes | Implemented; depends on browser support (Chrome, Edge, Safari) |
 | Text-file capture (.txt, .md, .eml, .csv, .html) | Implemented. Photos and PDFs are refused honestly. |
-| Reminders | Delivered in-app while Margin is open and de-duplicated per device. **Background push is not done yet.** |
+| Reminders | Background push with **Done** and **Snooze 10 min**, turned on per device in Settings. Timed tasks remind at their start automatically. Sent once per device, retried on failure, up to 6 hours late. Tested (server, service worker and browser) with the external push service stubbed. iPhone and iPad need Margin on the Home Screen and don't show the buttons; tapping opens the task. |
+| Overdue rescheduling | Move one task to today, or all to today, tomorrow, next week or a date, with one undo. Repeats keep their rhythm. Tested (browser) |
 | Docker / Fly config | Clean build and production run verified; the Docker image itself is built by Fly on the first deploy |
 
-**Planned (build order 2–3):** three-day/week/month calendar and drag scheduling; board and table layouts with saved per-view preferences; saved filters and the filter builder; extraction rules; attachments and object storage; Web Push reminders; Google/Outlook calendar sync and ICS; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, templates, workload and reports, Project Health; automations with approvals; OCR and PDF extraction through a self-hosted service (for example Tesseract); OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.
+**Planned (build order 2–3):** three-day/week/month calendar and drag scheduling; board and table layouts with saved per-view preferences; saved filters and the filter builder; extraction rules; attachments and object storage; Google/Outlook calendar sync and ICS; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, templates, workload and reports, Project Health; automations with approvals; OCR and PDF extraction through a self-hosted service (for example Tesseract); OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.
 
 **Assumptions:**
 - SQLite is used instead of PostgreSQL so one person can host Margin with one file to back up. The data access layer is small, so a PostgreSQL adapter is a contained change.

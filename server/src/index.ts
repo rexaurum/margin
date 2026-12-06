@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db';
 import { createApp } from './app';
+import { createPush } from './push';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.MARGIN_DATA_DIR || path.resolve(here, '../../data');
@@ -11,10 +12,13 @@ const db = openDb(path.join(dataDir, 'margin.db'));
 
 const webDir = process.env.MARGIN_WEB_DIR || path.resolve(here, '../../web/dist');
 const port = Number(process.env.PORT || 8787);
+const publicUrl = process.env.MARGIN_PUBLIC_URL?.replace(/\/$/, '');
+const push = createPush(db, { publicUrl });
 const app = createApp({
   db,
   webDir,
-  publicUrl: process.env.MARGIN_PUBLIC_URL?.replace(/\/$/, ''),
+  push,
+  publicUrl,
   allowSignup: process.env.MARGIN_ALLOW_SIGNUP === '1',
 });
 
@@ -35,6 +39,7 @@ if (hours > 0) {
   setInterval(() => backup().catch((e) => console.error('[margin] backup failed', e)), hours * 3600_000);
 }
 
+push.start();
 app.listen(port, () => {
   console.log(`[margin] listening on http://localhost:${port}`);
   console.log(`[margin] data in ${dataDir}`);

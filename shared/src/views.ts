@@ -1,4 +1,4 @@
-import { localToInstant } from './dates';
+import { instantToLocal, localToInstant } from './dates';
 import type { Note, Project, Task } from './types';
 
 export const isOpen = (t: Task) => !t.deletedAt && !t.completedAt;
@@ -16,14 +16,14 @@ export function sortTasks(a: Task, b: Task): number {
   return a.order - b.order;
 }
 
-export function todayView(tasks: Task[], today: string, archived: Set<string> = new Set()) {
+export function todayView(tasks: Task[], today: string, archived: Set<string> = new Set(), tz = 'UTC') {
   const overdue: Task[] = [];
   const due: Task[] = [];
   const doneToday: Task[] = [];
   for (const t of tasks) {
     if (t.deletedAt || (t.projectId && archived.has(t.projectId))) continue;
     if (t.completedAt) {
-      if (t.completedAt.slice(0, 10) >= today.slice(0, 10) || (t.occurrence && t.occurrence === today)) doneToday.push(t);
+      if (instantToLocal(Date.parse(t.completedAt), tz).date >= today || (t.occurrence && t.occurrence === today)) doneToday.push(t);
       continue;
     }
     if (t.parentId) continue;

@@ -211,6 +211,21 @@ export const actions = {
     dispatch(newOp('put', { kind: 'task', id, fields }));
     if (label) toast(label, () => dispatch(newOp('put', { kind: 'task', id, fields: prev })));
   },
+  /** move several tasks at once, with one undo */
+  reschedule(ids: string[], date: string, label: string) {
+    const undo: (() => void)[] = [];
+    for (const id of ids) {
+      const t = mem.tasks.get(id);
+      if (!t || t.date === date) continue;
+      const fields: Partial<Task> = { date };
+      // only this occurrence moves; the repeat keeps its original rhythm
+      if (t.recurrence?.mode === 'fixed' && !t.recurrence.anchor && t.date) fields.recurrence = { ...t.recurrence, anchor: t.date };
+      const prev = { date: t.date ?? null, recurrence: t.recurrence ?? null, snoozedUntil: t.snoozedUntil ?? null };
+      dispatch(newOp('put', { kind: 'task', id, fields }));
+      undo.push(() => dispatch(newOp('put', { kind: 'task', id, fields: prev })));
+    }
+    if (undo.length) toast(`Moved ${undo.length === 1 ? `“${truncate(mem.tasks.get(ids[0])!.title)}”` : `${undo.length} tasks`} to ${label}`, () => undo.forEach((u) => u()));
+  },
   complete(id: string) {
     const t = mem.tasks.get(id);
     if (!t) return;

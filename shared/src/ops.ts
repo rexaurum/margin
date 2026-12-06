@@ -81,6 +81,8 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         conflicts = m.conflicts;
         if (base && fields.title === base.title) delete fields.title; // keep their newer title
       }
+      // a snooze belongs to the old slot, so moving the task drops it
+      if (op.kind === 'task' && (cur as Task | undefined)?.snoozedUntil && !('snoozedUntil' in fields) && ('date' in fields || 'time' in fields)) fields.snoozedUntil = null;
       let next: Task | Note | Project;
       if (cur) next = { ...cur, ...fields, updatedAt: at } as typeof cur;
       else if (op.kind === 'task') next = blankTask(op.id, at, fields as Partial<Task>);
@@ -121,7 +123,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         const recId = `${task.id}@${occ}`;
         if (store.get('task', recId)) return { changed, note: 'already completed' };
         store.put('task', {
-          ...task, id: recId, seriesId: task.id, occurrence: occ, recurrence: null, reminders: [],
+          ...task, id: recId, seriesId: task.id, occurrence: occ, recurrence: null, reminders: [], snoozedUntil: null,
           completedAt: at, createdAt: at, updatedAt: at, rev: undefined,
         });
         changed.push({ kind: 'task', id: recId });
@@ -131,7 +133,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         store.put('task', {
           ...task, date: next, deadline: task.deadline && shift ? addDays(task.deadline, shift) : task.deadline,
           recurrence: task.recurrence.mode === 'fixed' ? { ...task.recurrence, anchor: task.recurrence.anchor || occ } : task.recurrence,
-          updatedAt: at,
+          snoozedUntil: null, updatedAt: at,
         });
         changed.push({ kind: 'task', id: task.id });
         return { changed };

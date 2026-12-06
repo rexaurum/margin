@@ -11,7 +11,7 @@ with sync_playwright() as p:
     pg.goto(URL); pg.wait_for_selector('text=Clear for today.')
     # keyboard-only capture
     pg.keyboard.press('q')
-    pg.keyboard.type('Send invoice every Friday at 9am #Clients @finance p1')
+    pg.keyboard.type('Send invoice every day at 9am #Clients @finance p1')
     pg.wait_for_timeout(200)
     pg.screenshot(path=out+'d1-quickadd.png')
     pg.keyboard.press('Enter')

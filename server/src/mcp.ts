@@ -95,7 +95,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     let list: Task[] = [];
     let head = '';
     if (view === 'today') {
-      const v = todayView(tasks, t0);
+      const v = todayView(tasks, t0, undefined, user.tz);
       list = [...v.overdue, ...v.due];
       head = `Today ${t0}: ${v.overdue.length} overdue, ${v.due.length} due`;
     } else if (view === 'inbox') list = inboxView(tasks);

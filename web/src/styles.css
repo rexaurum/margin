@@ -262,3 +262,7 @@ a { color: var(--accent); }
 .day-head { display: flex; gap: 8px; align-items: baseline; margin: 20px 0 2px; font-weight: 600; font-size: 14px; }
 .day-head .d { color: var(--ink-2); font-weight: 400; font-size: 13px; }
 details > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; font-weight: 600; margin: 18px 0 4px; min-height: 32px; display: flex; align-items: center; }
+.task .row-act { min-height: 36px; padding: 0 12px; font-size: 13.5px; }
+.quick-dates.compact { margin: 4px 0 8px; }
+.quick-dates.compact > span { flex-basis: 100%; }
+.quick-dates.compact .btn { padding: 0 10px; font-size: 13.5px; }

@@ -11,8 +11,8 @@ import { InlineAdd, TaskList } from '../ui/tasks';
 const pmapOf = (ps: Project[]) => new Map(ps.map((p) => [p.id, p]));
 
 export function Today() {
-  const { tasks, projects, today } = useData();
-  const v = useMemo(() => todayView(tasks, today, new Set(projects.filter((p) => p.archived).map((p) => p.id))), [tasks, projects, today]);
+  const { tasks, projects, today, tz } = useData();
+  const v = useMemo(() => todayView(tasks, today, new Set(projects.filter((p) => p.archived).map((p) => p.id)), tz), [tasks, projects, today, tz]);
   const pm = pmapOf(projects);
   const dt = toDate(today);
   const clear = !v.overdue.length && !v.due.length;
@@ -27,10 +27,11 @@ export function Today() {
       <InlineAdd defaults={{ date: today }} placeholder="Add a task for today" projects={projects} />
       {v.overdue.length > 0 && (
         <section aria-labelledby="h-overdue">
-          <h2 className="group-title overdue" id="h-overdue">Overdue · {v.overdue.length}
-            <button className="btn ghost act" onClick={() => { v.overdue.forEach((t) => actions.updateTask(t.id, { date: today })); }}>Move all to today</button>
-          </h2>
-          <TaskList tasks={v.overdue} today={today} projects={pm} />
+          <h2 className="group-title overdue" id="h-overdue">Overdue · {v.overdue.length}</h2>
+          <RescheduleBar ids={v.overdue.map((t) => t.id)} today={today} />
+          <TaskList tasks={v.overdue} today={today} projects={pm} action={(t) => (
+            <button className="btn row-act" aria-label={`Move “${t.title}” to today`} onClick={() => actions.reschedule([t.id], today, 'today')}>Today</button>
+          )} />
         </section>
       )}
       {v.due.length > 0 && (
@@ -51,6 +52,24 @@ export function Today() {
           <TaskList tasks={v.doneToday} today={today} projects={pm} />
         </details>
       )}
+    </div>
+  );
+}
+
+/** move every overdue task in one tap */
+function RescheduleBar({ ids, today }: { ids: string[]; today: string }) {
+  const [picking, setPicking] = useState(false);
+  const monday = addDays(today, (8 - toDate(today).getUTCDay()) % 7 || 7);
+  const go = (date: string, label: string) => actions.reschedule(ids, date, label);
+  return (
+    <div className="quick-dates compact" role="group" aria-label={ids.length > 1 ? 'Move all overdue tasks' : 'Move the overdue task'}>
+      <span className="muted small">{ids.length > 1 ? 'Move all to' : 'Move to'}</span>
+      <button className="btn" onClick={() => go(today, 'today')}>Today</button>
+      <button className="btn" onClick={() => go(addDays(today, 1), 'tomorrow')}>Tomorrow</button>
+      <button className="btn" onClick={() => go(monday, 'next Monday')}>Next week</button>
+      {picking
+        ? <input type="date" autoFocus min={today} aria-label="Move to date" style={{ width: 'auto' }} onChange={(e) => { if (e.target.value >= today) { go(e.target.value, formatDay(e.target.value, today)); setPicking(false); } }} />
+        : <button className="btn" onClick={() => setPicking(true)}>Pick date</button>}
     </div>
   );
 }

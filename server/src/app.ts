@@ -6,10 +6,11 @@ import type { Op } from '@margin/shared';
 import { allRecords, applyOps, currentSeq, pull, type DB } from './db';
 import { hashPassword, issueToken, rateLimit, requireAuth, verifyPassword, type AuthedRequest } from './auth';
 import { mcpHandler } from './mcp';
+import { createPush } from './push';
 
-export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean }
+export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush> }
 
-export function createApp({ db, webDir, publicUrl, allowSignup }: AppOptions) {
+export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }) }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -58,6 +59,7 @@ export function createApp({ db, webDir, publicUrl, allowSignup }: AppOptions) {
   });
 
   app.post('/api/auth/logout', auth, (req, res) => {
+    db.prepare('DELETE FROM push_subs WHERE token_id=?').run((req as AuthedRequest).tokenId);
     db.prepare('UPDATE tokens SET revoked_at=? WHERE id=?').run(new Date().toISOString(), (req as AuthedRequest).tokenId);
     res.json({ ok: true });
   });
@@ -96,6 +98,9 @@ export function createApp({ db, webDir, publicUrl, allowSignup }: AppOptions) {
     const rows = db.prepare(`SELECT rev, data, created_at FROM revisions WHERE kind='note' AND id=? ORDER BY rev DESC LIMIT 100`).all(req.params.id) as any[];
     res.json({ revisions: rows.map((r) => ({ rev: r.rev, createdAt: r.created_at, note: JSON.parse(r.data) })) });
   });
+
+  // --- background reminders -----------------------------------------------
+  app.use('/api/push', push.router);
 
   // --- tokens for assistants / API ----------------------------------------
   app.get('/api/tokens', auth, (req, res) => {

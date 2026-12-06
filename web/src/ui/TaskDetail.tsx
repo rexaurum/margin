@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  addDays, describeRecurrence, formatDay, instantToLocal, localToInstant, newOp, parseQuickAdd, reminderInstant, uid,
-  type Priority, type Project, type Reminder, type Task,
+  addDays, describeRecurrence, effectiveReminders, formatDay, formatTime, snoozeInstant, instantToLocal, localToInstant, newOp, parseQuickAdd, reminderInstant, uid,
+  type Priority, type Project, type Reminder, type SnoozeChoice, type Task,
 } from '@margin/shared';
 import { actions, dispatch, getTask, mem, settings, useVersion } from '../data/store';
+import { pushActive } from '../data/push';
 import { I } from './icons';
 import { Check, TaskList, todayLocal } from './tasks';
 
@@ -163,26 +164,46 @@ function RepeatField({ task, onSet }: { task: Task; onSet: (f: Partial<Task>) =>
   );
 }
 
-function RemindersField({ task, tz, onSet }: { task: Task; tz: string; onSet: (f: Partial<Task>) => void }) {
-  const rs = task.reminders || [];
+function RemindersField({ task, tz, onSet }: { task: Task; tz: string; onSet: (f: Partial<Task>, label?: string) => void }) {
+  const rs = effectiveReminders(task);
+  const snoozed = task.snoozedUntil && Date.parse(task.snoozedUntil) > Date.now() ? task.snoozedUntil : null;
+  const at = (ms: number) => { const l = instantToLocal(ms, tz); return `${formatDay(l.date, todayLocal())} ${formatTime(l.time)}`; };
   const [abs, setAbs] = useState('');
   const add = (r: Reminder) => onSet({ reminders: [...rs, r] });
   const show = (r: Reminder) => {
     const ms = reminderInstant(task, r, tz);
     if (ms == null) return 'needs a date';
     const l = instantToLocal(ms, tz);
-    return `${formatDay(l.date, todayLocal())} ${l.time} (${tz})`;
+    return `${formatDay(l.date, todayLocal())} ${formatTime(l.time)}${tz === settings.tz ? '' : ` (${tz})`}`;
   };
   return (
     <div className="field" style={{ alignItems: 'start' }}>
       <span className="label">Reminders</span>
       <div>
         {rs.map((r) => (
-          <div key={r.id} className="row small" style={{ justifyContent: 'space-between' }}>
+          <div key={r.id} className="row small" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
             <span>{r.type === 'relative' ? `${r.minutesBefore ? r.minutesBefore + ' min before' : 'At start'}` : 'At'} → <strong>{show(r)}</strong></span>
             <button className="icon-btn" aria-label="Remove reminder" onClick={() => onSet({ reminders: rs.filter((x) => x.id !== r.id) })}><I.x /></button>
           </div>
         ))}
+        {snoozed && (
+          <div className="row small" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+            <span>Snoozed until {at(Date.parse(snoozed))}</span>
+            <button className="icon-btn" aria-label="Cancel snooze" onClick={() => onSet({ snoozedUntil: null })}><I.x /></button>
+          </div>
+        )}
+        {!task.completedAt && (
+          <div className="row" style={{ marginTop: 4 }}>
+            <select aria-label="Remind me again" value="" style={{ width: 'auto' }} onChange={(e) => {
+              if (!e.target.value) return;
+              const until = snoozeInstant(e.target.value as SnoozeChoice, Date.now(), tz);
+              onSet({ snoozedUntil: until }, `Reminding you ${at(Date.parse(until))}`);
+            }}>
+              <option value="">Remind me in…</option>
+              <option value="10m">10 minutes</option><option value="1h">1 hour</option><option value="3h">3 hours</option><option value="tomorrow">Tomorrow 9am</option>
+            </select>
+          </div>
+        )}
         <div className="row" style={{ marginTop: 4 }}>
           <select aria-label="Add relative reminder" value="" onChange={(e) => e.target.value && add({ id: uid('r_'), type: 'relative', minutesBefore: Number(e.target.value) })} style={{ width: 'auto' }}>
             <option value="">+ Before start…</option>
@@ -191,7 +212,7 @@ function RemindersField({ task, tz, onSet }: { task: Task; tz: string; onSet: (f
           <input type="datetime-local" aria-label="Add reminder at a fixed time" value={abs} onChange={(e) => setAbs(e.target.value)} style={{ width: 'auto' }} />
           {abs && <button className="btn" onClick={() => { const [d, t] = abs.split('T'); add({ id: uid('r_'), type: 'absolute', at: new Date(localToInstant(d, t, tz)).toISOString() }); setAbs(''); }}>Add</button>}
         </div>
-        <div className="muted small" style={{ marginTop: 4 }}>Relative reminders move with the task; fixed ones stay put. Notifications show while Margin is open in a tab or installed app; background push is not yet available, so delivery is unconfirmed.</div>
+        <div className="muted small" style={{ marginTop: 4 }}>Tasks with a time remind you at the start unless you remove it. {pushActive() ? 'This device gets reminders even when Margin is closed.' : 'This device only reminds you while Margin is open. Turn on background reminders in Settings.'}</div>
       </div>
     </div>
   );
