@@ -292,6 +292,12 @@ export const actions = {
     dispatch(newOp('put', { kind: 'task', id, fields }));
     if (label) toast(label, () => dispatch(newOp('put', { kind: 'task', id, fields: prev })));
   },
+  /** choose the one task to do next, or none */
+  setNext(id: string | null) {
+    const ops = [...mem.tasks.values()].filter((t) => t.nextAt && t.id !== id).map((t) => newOp('put', { kind: 'task', id: t.id, fields: { nextAt: null } }));
+    if (id) ops.push(newOp('put', { kind: 'task', id, fields: { nextAt: new Date().toISOString() } }));
+    if (ops.length) dispatchAll(ops);
+  },
   /** place one task on the calendar (or take it off), with undo */
   schedule(id: string, to: { date: string | null; time: string | null; durationMin?: number }, label: string) {
     const t = mem.tasks.get(id);

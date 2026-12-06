@@ -128,3 +128,14 @@ export function reminderInstant(t: Task, r: NonNullable<Task['reminders']>[numbe
   const start = localToInstant(t.date, t.time || '09:00', t.tz || fallbackTz);
   return start - (r.minutesBefore || 0) * 60000;
 }
+
+/** the one task chosen to do next; moving it to a later day lets it go */
+export function upNext(tasks: Task[], today: string, tz: string, archived: Set<string> = new Set()): Task | undefined {
+  let best: Task | undefined;
+  for (const t of tasks) {
+    if (!t.nextAt || !isOpen(t) || (t.projectId && archived.has(t.projectId))) continue;
+    if (t.date && t.date > instantToLocal(Date.parse(t.nextAt), tz).date) continue;
+    if (!best || t.nextAt > best.nextAt!) best = t;
+  }
+  return best;
+}

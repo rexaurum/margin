@@ -108,3 +108,44 @@ export function layoutDay(items: { key: string; startMin: number | null; endMin:
   close();
   return out;
 }
+
+// --- finding time ---------------------------------------------------------------
+export interface Slot { date: string; startMin: number; endMin: number }
+export interface SlotQuery {
+  /** minutes needed */
+  duration: number;
+  from: string;
+  /** days to look through */
+  days: number;
+  /** only between these minutes of the day */
+  start: number;
+  end: number;
+  tz: string;
+  now: number;
+  count: number;
+}
+
+/** free slots around timed events and tasks; all-day items don't block a day */
+export function findSlots(busy: { date: string; startMin: number | null; endMin: number }[], q: SlotQuery): Slot[] {
+  const up = (m: number) => Math.ceil(m / 15) * 15;
+  const now = instantToLocal(q.now, q.tz);
+  const out: Slot[] = [];
+  for (let i = 0; i < q.days && out.length < q.count; i++) {
+    const date = addDays(q.from, i);
+    if (date < now.date) continue;
+    let at = up(date === now.date ? Math.max(q.start, toMin(now.time) + 5) : q.start);
+    const gaps: [number, number][] = [];
+    for (const b of busy.filter((x) => x.date === date && x.startMin != null && x.endMin > at && x.startMin < q.end).sort((a, c) => a.startMin! - c.startMin!)) {
+      if (b.startMin! > at) gaps.push([at, b.startMin!]);
+      at = Math.max(at, up(b.endMin));
+    }
+    if (at < q.end) gaps.push([at, q.end]);
+    const fit = gaps.filter(([a, b]) => b - a >= q.duration);
+    // one from each gap first; then later starts in long gaps, so a free day still offers a choice
+    const starts = fit.map(([a]) => a);
+    const apart = Math.max(150, q.duration);
+    for (const [a, b] of fit) for (let s = a + apart; s + q.duration <= b; s += apart) starts.push(s);
+    for (const s of starts.slice(0, q.count - out.length).sort((a, b) => a - b)) out.push({ date, startMin: s, endMin: s + q.duration });
+  }
+  return out;
+}
