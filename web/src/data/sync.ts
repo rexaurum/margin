@@ -132,6 +132,7 @@ export async function signIn(mode: 'login' | 'signup', server: string, email: st
     await outbox.enqueue(ops);
   }
   localStorage.setItem('margin.token', r.token);
+  import('./push').then((p) => p.refreshPush());
   localStorage.setItem('margin.email', r.user.email);
   await setMeta('rev', 0);
   set({ email: r.user.email, message: undefined });
@@ -143,6 +144,7 @@ const strip = (r: object) => {
 };
 
 export async function signOut(keepData: boolean) {
+  await (await import('./push')).disablePush().catch(() => {});
   try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* offline is fine */ }
   localStorage.removeItem('margin.token');
   localStorage.removeItem('margin.email');

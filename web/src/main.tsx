@@ -5,6 +5,7 @@ import { registerSW } from 'virtual:pwa-register';
 import './styles.css';
 import { applyTheme, loadStore } from './data/store';
 import { startSync } from './data/sync';
+import { refreshPush } from './data/push';
 import { App } from './App';
 
 applyTheme();
@@ -14,6 +15,7 @@ if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 
 loadStore().then(() => {
   startSync();
+  refreshPush();
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <BrowserRouter>

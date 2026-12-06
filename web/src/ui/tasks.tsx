@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { describeRecurrence, todayIn, formatDay, formatDuration, formatTime, parseQuickAdd, type Project, type Task } from '@margin/shared';
 import { actions, mem, settings } from '../data/store';
@@ -58,8 +58,8 @@ function endTime(t: string, d: number) {
   return formatTime(`${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`);
 }
 
-export function TaskRow({ task, today, showProject = true, projects, selectedId, onOpen }: {
-  task: Task; today: string; showProject?: boolean; projects: Map<string, Project>; selectedId: string | null; onOpen: (id: string) => void;
+export function TaskRow({ task, today, showProject = true, projects, selectedId, onOpen, action }: {
+  action?: ReactNode; task: Task; today: string; showProject?: boolean; projects: Map<string, Project>; selectedId: string | null; onOpen: (id: string) => void;
 }) {
   const selected = selectedId === task.id;
   return (
@@ -70,16 +70,17 @@ export function TaskRow({ task, today, showProject = true, projects, selectedId,
         <div className="title">{task.title || <span className="muted">Untitled</span>}</div>
         <TaskMeta task={task} today={today} showProject={showProject} projects={projects} />
       </button>
+      {action}
     </li>
   );
 }
 
-export function TaskList({ tasks, today, projects, showProject = true }: { tasks: Task[]; today: string; projects: Map<string, Project>; showProject?: boolean }) {
+export function TaskList({ tasks, today, projects, showProject = true, action }: { action?: (t: Task) => ReactNode; tasks: Task[]; today: string; projects: Map<string, Project>; showProject?: boolean }) {
   const sel = useSelection();
   return (
     <ul className="tasks">
       {tasks.map((t) => (
-        <TaskRow key={t.id} task={t} today={today} projects={projects} showProject={showProject} selectedId={sel.id} onOpen={sel.open} />
+        <TaskRow key={t.id} task={t} today={today} projects={projects} showProject={showProject} selectedId={sel.id} onOpen={sel.open} action={action?.(t)} />
       ))}
     </ul>
   );

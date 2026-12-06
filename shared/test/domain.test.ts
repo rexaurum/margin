@@ -215,3 +215,11 @@ describe('block patches', () => {
     expect(applyNotePatch(applyNotePatch(base, e1).note, e2).conflicts).toBe(0);
   });
 });
+
+describe('today view', () => {
+  it('counts a task finished early in the morning as done today in the local zone', () => {
+    const t = { id: 'a', title: 'Run', date: '2026-12-07', labels: [], priority: 4, order: 0, projectId: null, createdAt: '', updatedAt: '', completedAt: '2026-12-06T19:48:00Z' } as Task;
+    expect(todayView([t], '2026-12-07', undefined, 'Australia/Sydney').doneToday).toHaveLength(1);
+    expect(todayView([t], '2026-12-08', undefined, 'Australia/Sydney').doneToday).toHaveLength(0);
+  });
+});

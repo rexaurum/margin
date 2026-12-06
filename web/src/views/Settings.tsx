@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { blocksToMarkdown, newOp, type Kind, type Note, type Project, type Task } from '@margin/shared';
 import { dispatch, mem, settings, toast, useData } from '../data/store';
+import { disablePush, enablePush, pushState, testPush } from '../data/push';
 import { account, api, dismissFailure, signIn, signOut, syncNow, unsyncedLocalCount, useSync } from '../data/sync';
 
 export function Settings() {
@@ -9,6 +10,7 @@ export function Settings() {
     <div className="page">
       <header className="page-head"><h1>Settings</h1></header>
       <SyncCard />
+      <RemindersCard />
       <AssistantCard />
       <PrefsCard tz={data.tz} />
       <BackupCard />
@@ -100,6 +102,43 @@ function SyncCard() {
   );
 }
 const labelFor = (s: string) => ({ local: 'this device only', syncing: 'syncing…', synced: 'up to date', offline: 'offline — changes are saved here and will sync', error: 'retrying', 'signed-out': 'signed out' } as Record<string, string>)[s] || s;
+
+function RemindersCard() {
+  useSync(); // re-check after signing in or out
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const state = pushState();
+  const run = (fn: () => Promise<void>, ok: string) => async () => {
+    setBusy(true);
+    setErr('');
+    try { await fn(); toast(ok); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card">
+      <h2>Reminders on this device</h2>
+      {state === 'unsupported' && <p className="muted">This browser can’t receive reminders while Margin is closed. Chrome, Edge, Firefox and Safari can.</p>}
+      {state === 'needs-install' && <p className="muted">On iPhone and iPad, add Margin to your Home Screen first (Share → Add to Home Screen), open it from there, then come back to this page.</p>}
+      {state === 'needs-account' && <p className="muted">Sign in to sync above first. Your Margin server sends the reminders.</p>}
+      {state === 'blocked' && <p className="muted">Notifications are blocked for Margin. Allow them in your browser’s site settings (or the app’s notification settings on your phone), then reload.</p>}
+      {state === 'off' && (
+        <>
+          <p className="muted small">Get reminders even when Margin is closed, with Done and Snooze buttons where your device supports them. Turn this on for each device you want reminded. Messages are encrypted, so the push service can’t read your tasks.</p>
+          <button className="btn primary" disabled={busy} onClick={run(enablePush, 'Reminders are on for this device')}>{busy ? 'Turning on…' : 'Turn on reminders'}</button>
+        </>
+      )}
+      {state === 'on' && (
+        <>
+          <p>On. Reminders arrive here even when Margin is closed.</p>
+          <div className="row">
+            <button className="btn" disabled={busy} onClick={run(testPush, 'Test sent')}>Send a test</button>
+            <button className="btn" disabled={busy} onClick={run(disablePush, 'Reminders are off for this device')}>Turn off</button>
+          </div>
+        </>
+      )}
+      {err && <div className="notice" role="alert">{err}</div>}
+    </div>
+  );
+}
 
 function AssistantCard() {
   const [tokens, setTokens] = useState<{ id: string; name: string; createdAt: string; lastUsedAt?: string }[]>([]);

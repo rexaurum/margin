@@ -6,3 +6,4 @@ export * from './merge';
 export * from './ops';
 export * from './views';
 export * from './markdown';
+export * from './reminders';

@@ -22,6 +22,12 @@ const MIGRATIONS: string[] = [
    CREATE TABLE applied_ops (
      op_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, applied_at TEXT NOT NULL, result TEXT NOT NULL);
    CREATE VIRTUAL TABLE search_fts USING fts5(kind UNINDEXED, id UNINDEXED, user_id UNINDEXED, title, body, tokenize='unicode61 remove_diacritics 2');`,
+  `CREATE TABLE push_subs (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), token_id TEXT NOT NULL REFERENCES tokens(id),
+     endpoint TEXT UNIQUE NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL);
+   CREATE TABLE push_log (
+     sub_id TEXT NOT NULL REFERENCES push_subs(id) ON DELETE CASCADE, key TEXT NOT NULL,
+     attempts INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (sub_id, key));`,
 ];
 
 export function openDb(file: string): DB {

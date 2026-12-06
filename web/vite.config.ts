@@ -28,6 +28,8 @@ export default defineConfig({
         share_target: { action: '/share', method: 'GET', params: { title: 'title', text: 'text', url: 'url' } },
       },
       workbox: {
+        importScripts: ['/push-sw.js'],
+        globIgnores: ['push-sw.js'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api/, /^\/mcp/],
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { inboxView, reminderInstant, todayView } from '@margin/shared';
-import { dismissToast, settings, useData, useToasts } from './data/store';
-import { useSync } from './data/sync';
+import { dueReminders, inboxView, reminderBody, todayView } from '@margin/shared';
+import { dismissToast, settings, toast, useData, useToasts } from './data/store';
+import { syncNow, useSync } from './data/sync';
+import { pushActive } from './data/push';
 import { I } from './ui/icons';
 import { Capture } from './ui/Capture';
 import { TaskDetail } from './ui/TaskDetail';
@@ -45,6 +46,7 @@ export function App() {
   }, [loc.pathname]);
 
   useReminders();
+  usePushMessages();
 
   return (
     <div className={`app${sel.id ? ' with-detail' : ''}`}>
@@ -127,24 +129,22 @@ function Toasts() {
   );
 }
 
-// In-app reminder delivery while Margin is open. Fired IDs are remembered per
-// device so a reload or reconnect never repeats an alert.
+// Reminders while Margin is open, for devices without background push (or
+// offline). Fired keys are remembered so a reload never repeats an alert.
 function useReminders() {
-  const { tasks } = useData();
+  const { tasks, projects } = useData();
   useEffect(() => {
     const check = () => {
+      if (pushActive() && navigator.onLine) return; // the server sends these
       const fired = new Set<string>(JSON.parse(localStorage.getItem('margin.fired') || '[]'));
+      const archived = new Set(projects.filter((p) => p.archived).map((p) => p.id));
       const now = Date.now();
       for (const t of tasks) {
-        if (t.deletedAt || t.completedAt || !t.reminders?.length) continue;
-        for (const r of t.reminders) {
-          const at = reminderInstant(t, r, settings.tz);
-          const key = `${t.id}:${r.id}:${at}`;
-          if (at == null || fired.has(key) || at > now || now - at > 6 * 3600_000) continue;
+        if (t.projectId && archived.has(t.projectId)) continue;
+        for (const { key } of dueReminders(t, now, settings.tz)) {
+          if (fired.has(key)) continue;
           fired.add(key);
-          const body = t.title;
-          if ('Notification' in window && Notification.permission === 'granted') new Notification('Margin reminder', { body, tag: key, icon: '/icon-192.png' });
-          else import('./data/store').then(({ toast }) => toast(`⏰ ${body}`));
+          notify(t.title, reminderBody(t, now, settings.tz), key, `/?task=${encodeURIComponent(t.id)}`);
         }
       }
       localStorage.setItem('margin.fired', JSON.stringify([...fired].slice(-500)));
@@ -152,5 +152,27 @@ function useReminders() {
     check();
     const i = setInterval(check, 30000);
     return () => clearInterval(i);
-  }, [tasks]);
+  }, [tasks, projects]);
+}
+
+async function notify(title: string, body: string, tag: string, url: string) {
+  try {
+    // Android only allows notifications through the service worker
+    const reg = 'Notification' in window && Notification.permission === 'granted' ? await navigator.serviceWorker?.getRegistration() : undefined;
+    if (reg) return await reg.showNotification(title, { body, tag, icon: '/icon-192.png', data: { url } });
+  } catch { /* fall through to the in-app message */ }
+  toast(`⏰ ${title} · ${body}`);
+}
+
+/** messages from the service worker after a notification is tapped */
+function usePushMessages() {
+  const nav = useNavigate();
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      if (e.data?.margin === 'open') nav(e.data.url);
+      if (e.data?.margin) syncNow();
+    };
+    navigator.serviceWorker?.addEventListener('message', on);
+    return () => navigator.serviceWorker?.removeEventListener('message', on);
+  }, [nav]);
 }

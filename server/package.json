@@ -1,5 +1,8 @@
 {
-  "name": "@margin/server", "version": "0.1.0", "private": true, "type": "module",
+  "name": "@margin/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --packages=external --alias:@margin/shared=../shared/src/index.ts --outfile=dist/index.js",
@@ -10,7 +13,17 @@
     "@modelcontextprotocol/sdk": "^1.20.0",
     "better-sqlite3": "^11.5.0",
     "express": "^4.21.0",
+    "web-push": "^4.0.0",
     "zod": "^3.23.0"
   },
-  "devDependencies": { "@types/better-sqlite3": "^7.6.11", "@types/express": "^4.17.21", "@types/node": "^22.0.0", "esbuild": "^0.24.0", "tsx": "^4.19.0", "supertest": "^7.0.0", "@types/supertest": "^6.0.2" }
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.0.0",
+    "@types/supertest": "^6.0.2",
+    "@types/web-push": "^3.6.4",
+    "esbuild": "^0.24.0",
+    "supertest": "^7.0.0",
+    "tsx": "^4.19.0"
+  }
 }

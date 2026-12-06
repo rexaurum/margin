@@ -68,7 +68,10 @@ export interface Task extends BaseRecord {
   /** hard deadline, local date */
   deadline?: string | null;
   recurrence?: Recurrence | null;
-  reminders?: Reminder[];
+  /** unset = automatic (at start, when the task has a time); [] = none */
+  reminders?: Reminder[] | null;
+  /** remind again at this instant; cleared when the task is moved or repeats */
+  snoozedUntil?: string | null;
   completedAt?: string | null;
   /** completion records of a recurring series point back at the series task */
   seriesId?: ID | null;
