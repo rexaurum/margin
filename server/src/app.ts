@@ -126,7 +126,7 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
   app.get('/api/export', auth, (req, res) => {
     const u = (req as AuthedRequest).user;
     res.setHeader('Content-Disposition', `attachment; filename="margin-export-${new Date().toISOString().slice(0, 10)}.json"`);
-    res.json({ format: 'margin-archive', version: 1, exportedAt: new Date().toISOString(), tasks: allRecords(db, u.id, 'task'), notes: allRecords(db, u.id, 'note'), projects: allRecords(db, u.id, 'project') });
+    res.json({ format: 'margin-archive', version: 1, exportedAt: new Date().toISOString(), tasks: allRecords(db, u.id, 'task'), notes: allRecords(db, u.id, 'note'), projects: allRecords(db, u.id, 'project'), filters: allRecords(db, u.id, 'filter'), templates: allRecords(db, u.id, 'template') });
   });
 
   // --- MCP ----------------------------------------------------------------

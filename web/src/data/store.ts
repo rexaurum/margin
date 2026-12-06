@@ -6,18 +6,20 @@ import { openDB, type IDBPDatabase } from 'idb';
 import { useSyncExternalStore } from 'react';
 import {
   applyOp, deviceTz, newOp, todayIn, uid,
-  type Kind, type Note, type Op, type Project, type RecordOf, type Store, type Task,
+  planTemplate, type AnyRecord, type Filter, type Kind, type Note, type Op, type Project, type RecordOf, type Store, type Task, type Template,
 } from '@margin/shared';
 
-type Rec = Task | Note | Project;
+type Rec = AnyRecord;
 
 class MemStore implements Store {
   tasks = new Map<string, Task>();
   notes = new Map<string, Note>();
   projects = new Map<string, Project>();
+  filters = new Map<string, Filter>();
+  templates = new Map<string, Template>();
   touched = new Set<string>();
   private map(kind: Kind): Map<string, Rec> {
-    return (kind === 'task' ? this.tasks : kind === 'note' ? this.notes : this.projects) as Map<string, Rec>;
+    return { task: this.tasks, note: this.notes, project: this.projects, filter: this.filters, template: this.templates }[kind] as Map<string, Rec>;
   }
   get<K extends Kind>(kind: K, id: string) {
     return this.map(kind).get(id) as RecordOf<K> | undefined;
@@ -150,7 +152,7 @@ export async function wipeLocal() {
   await db.clear('records');
   await db.clear('outbox');
   await db.clear('meta');
-  mem.tasks.clear(); mem.notes.clear(); mem.projects.clear();
+  mem.tasks.clear(); mem.notes.clear(); mem.projects.clear(); mem.filters.clear(); mem.templates.clear();
   outboxCache = [];
   emit();
 }
@@ -169,6 +171,8 @@ export function useData() {
     tasks: [...mem.tasks.values()],
     notes: [...mem.notes.values()],
     projects: [...mem.projects.values()],
+    filters: [...mem.filters.values()],
+    templates: [...mem.templates.values()],
     tz: settings.tz,
     today: todayIn(settings.tz),
   };
@@ -258,6 +262,35 @@ export const actions = {
     const id = uid('p_');
     dispatch(newOp('put', { kind: 'project', id, fields: { name } }));
     return id;
+  },
+  updateProject(id: string, fields: Partial<Project>, label?: string) {
+    const before = mem.projects.get(id);
+    if (!before) return;
+    const prev: Record<string, unknown> = {};
+    for (const k of Object.keys(fields)) prev[k] = (before as any)[k] ?? null;
+    dispatch(newOp('put', { kind: 'project', id, fields }));
+    if (label) toast(label, () => dispatch(newOp('put', { kind: 'project', id, fields: prev })));
+  },
+  /** create or change a filter or template */
+  save<K extends 'filter' | 'template'>(kind: K, id: string | null, fields: Partial<RecordOf<K>>) {
+    const rid = id || uid(kind === 'filter' ? 'f_' : 'm_');
+    dispatch(newOp('put', { kind, id: rid, fields: fields as Record<string, unknown> }));
+    return rid;
+  },
+  /** returns the project the tasks went to */
+  useTemplate(t: Template, to: { newProject: string } | { projectId: string }, start: string) {
+    const fresh = 'newProject' in to;
+    const projectId = fresh ? uid('p_') : to.projectId;
+    const before = mem.projects.get(projectId);
+    const plan = planTemplate(t, { projectId, start, tz: settings.tz, uid, existing: before?.sections || [] });
+    dispatch(newOp('put', { kind: 'project', id: projectId, fields: { sections: plan.sections, ...(fresh ? { name: to.newProject, layout: t.layout ?? null } : {}) } }));
+    for (const x of plan.tasks) dispatch(newOp('put', { kind: 'task', id: x.id, fields: x.fields as Record<string, unknown> }));
+    toast(`Added ${plan.tasks.length} task${plan.tasks.length === 1 ? '' : 's'} from “${truncate(t.name)}”`, () => {
+      for (const x of plan.tasks) dispatch(newOp('delete', { kind: 'task', id: x.id }));
+      if (fresh) dispatch(newOp('delete', { kind: 'project', id: projectId }));
+      else dispatch(newOp('put', { kind: 'project', id: projectId, fields: { sections: before?.sections || [] } }));
+    });
+    return projectId;
   },
   createNote(fields: Partial<Note> = {}) {
     const id = uid('n_');

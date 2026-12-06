@@ -3,7 +3,7 @@
 
 export type ID = string;
 export type Priority = 1 | 2 | 3 | 4; // 1 = highest (p1)
-export type Kind = 'task' | 'note' | 'project';
+export type Kind = 'task' | 'note' | 'project' | 'filter' | 'template';
 
 export interface BaseRecord {
   id: ID;
@@ -13,12 +13,17 @@ export interface BaseRecord {
   rev?: number; // server sequence number of the last change
 }
 
+export interface Section { id: ID; name: string }
+
 export interface Project extends BaseRecord {
   name: string;
   color?: string | null;
   archived?: boolean;
   order: number;
   parentId?: ID | null; // project folders
+  /** in display order; a task whose section is gone shows under "No section" */
+  sections?: Section[] | null;
+  layout?: 'list' | 'board' | null;
 }
 
 export type RecurrenceFreq = 'day' | 'week' | 'month' | 'year';
@@ -55,6 +60,7 @@ export interface Task extends BaseRecord {
   title: string;
   description?: string;
   projectId: ID | null; // null = Inbox
+  sectionId?: ID | null;
   parentId?: ID | null; // subtasks
   labels: string[];
   priority: Priority;
@@ -102,8 +108,40 @@ export interface Note extends BaseRecord {
   projectId?: ID | null;
 }
 
-export type AnyRecord = Task | Note | Project;
-export type RecordOf<K extends Kind> = K extends 'task' ? Task : K extends 'note' ? Note : Project;
+export interface FilterQuery {
+  when: 'any' | 'today' | 'overdue' | 'week' | 'month' | 'dated' | 'none';
+  deadline: 'any' | 'week' | 'set';
+  priorities: Priority[];
+  /** project ids; 'inbox' for tasks without one */
+  projects: string[];
+  labels: string[];
+  notLabels: string[];
+  text: string;
+  sort: 'date' | 'priority' | 'title' | 'newest';
+  group: 'none' | 'date' | 'project' | 'priority' | 'label';
+}
+export interface Filter extends BaseRecord { name: string; query: FilterQuery; order: number }
+
+export interface TemplateTask {
+  key: string;
+  title: string;
+  description?: string;
+  /** days after the start date; null = no date */
+  day: number | null;
+  deadlineDay?: number | null;
+  time?: string | null;
+  durationMin?: number | null;
+  priority: Priority;
+  labels: string[];
+  sectionId?: ID | null;
+  parentKey?: string | null;
+  recurrence?: Recurrence | null;
+}
+export interface Template extends BaseRecord { name: string; sections: Section[]; tasks: TemplateTask[]; layout?: Project['layout']; order: number }
+
+export interface Records { task: Task; note: Note; project: Project; filter: Filter; template: Template }
+export type AnyRecord = Records[Kind];
+export type RecordOf<K extends Kind> = Records[K];
 
 // ---------------------------------------------------------------------------
 // Mutations. Every change, on any client or via MCP, is one of these. They are

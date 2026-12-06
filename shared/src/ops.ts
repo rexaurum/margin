@@ -5,7 +5,8 @@
 import { instantToLocal, todayIn, diffDays, addDays } from './dates';
 import { mergeBlocks } from './merge';
 import { nextAfterCompletion } from './recurrence';
-import type { Block, Kind, Note, NotePatch, Op, Project, Store, Task } from './types';
+import { normalizeQuery } from './filters';
+import type { AnyRecord, Block, Filter, Kind, Note, NotePatch, Op, Project, Store, Task, Template } from './types';
 
 export function uid(prefix = ''): string {
   const r = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -42,6 +43,13 @@ export function blankProject(id: string, at: string, fields: Partial<Project> = 
   return { id, name: 'Untitled', order: Date.parse(at) || 0, createdAt: at, updatedAt: at, deletedAt: null, ...fields } as Project;
 }
 
+export function blankFilter(id: string, at: string, fields: Partial<Filter> = {}): Filter {
+  return { id, name: 'Filter', order: Date.parse(at) || 0, createdAt: at, updatedAt: at, deletedAt: null, ...fields, query: normalizeQuery(fields.query) };
+}
+export function blankTemplate(id: string, at: string, fields: Partial<Template> = {}): Template {
+  return { id, name: 'Template', sections: [], tasks: [], order: Date.parse(at) || 0, createdAt: at, updatedAt: at, deletedAt: null, ...fields };
+}
+
 const PROTECTED = new Set(['id', 'createdAt', 'rev']);
 
 export interface ApplyResult {
@@ -70,7 +78,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
   const at = op.at;
   switch (op.t) {
     case 'put': {
-      const cur = store.get(op.kind, op.id) as Task | Note | Project | undefined;
+      const cur = store.get(op.kind, op.id) as AnyRecord | undefined;
       const fields: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(op.fields)) if (!PROTECTED.has(k)) fields[k] = v;
       let conflicts = 0;
@@ -83,10 +91,14 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
       }
       // a snooze belongs to the old slot, so moving the task drops it
       if (op.kind === 'task' && (cur as Task | undefined)?.snoozedUntil && !('snoozedUntil' in fields) && ('date' in fields || 'time' in fields)) fields.snoozedUntil = null;
-      let next: Task | Note | Project;
+      // a section belongs to one project
+      if (op.kind === 'task' && cur && 'projectId' in fields && !('sectionId' in fields) && fields.projectId !== (cur as Task).projectId) fields.sectionId = null;
+      let next: AnyRecord;
       if (cur) next = { ...cur, ...fields, updatedAt: at } as typeof cur;
       else if (op.kind === 'task') next = blankTask(op.id, at, fields as Partial<Task>);
       else if (op.kind === 'note') next = blankNote(op.id, at, fields as Partial<Note>);
+      else if (op.kind === 'filter') next = blankFilter(op.id, at, fields as Partial<Filter>);
+      else if (op.kind === 'template') next = blankTemplate(op.id, at, fields as Partial<Template>);
       else next = blankProject(op.id, at, fields as Partial<Project>);
       store.put(op.kind, next as never);
       changed.push({ kind: op.kind, id: op.id });

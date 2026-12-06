@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { blocksToMarkdown, newOp, type Kind, type Note, type Project, type Task } from '@margin/shared';
+import { blocksToMarkdown, newOp, type AnyRecord, type Filter, type Kind, type Note, type Project, type Task, type Template } from '@margin/shared';
 import { dispatch, mem, settings, toast, useData } from '../data/store';
 import { disablePush, enablePush, pushState, testPush } from '../data/push';
 import type { Calendar } from '../data/calendar';
@@ -302,11 +302,13 @@ function download(name: string, text: string, type: string) {
 }
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
+interface Archive { tasks: Task[]; notes: Note[]; projects: Project[]; filters: Filter[]; templates: Template[] }
+
 function BackupCard() {
-  const [preview, setPreview] = useState<{ tasks: Task[]; notes: Note[]; projects: Project[] } | null>(null);
+  const [preview, setPreview] = useState<Archive | null>(null);
   const [mode, setMode] = useState<'skip' | 'replace'>('skip');
   const stamp = new Date().toISOString().slice(0, 10);
-  const all = () => ({ tasks: [...mem.tasks.values()], notes: [...mem.notes.values()], projects: [...mem.projects.values()] });
+  const all = () => ({ tasks: [...mem.tasks.values()], notes: [...mem.notes.values()], projects: [...mem.projects.values()], filters: [...mem.filters.values()], templates: [...mem.templates.values()] });
   const exportJson = () => download(`margin-${stamp}.json`, JSON.stringify({ format: 'margin-archive', version: 1, exportedAt: new Date().toISOString(), ...all() }, null, 1), 'application/json');
   const exportCsv = () => {
     const { tasks, projects } = all();
@@ -319,7 +321,7 @@ function BackupCard() {
   const apply = () => {
     if (!preview) return;
     let n = 0;
-    const put = (kind: Kind, r: Task | Note | Project) => {
+    const put = (kind: Kind, r: AnyRecord) => {
       const exists = mem.get(kind, r.id);
       if (exists && mode === 'skip') return;
       const { rev: _r, ...fields } = r as any;
@@ -329,12 +331,14 @@ function BackupCard() {
     preview.projects.forEach((p) => put('project', p));
     preview.notes.forEach((x) => put('note', x));
     preview.tasks.forEach((t) => put('task', t));
+    preview.filters.forEach((f) => put('filter', f));
+    preview.templates.forEach((x) => put('template', x));
     toast(`Restored ${n} item${n === 1 ? '' : 's'}`);
     setPreview(null);
   };
-  const counts = (d: { tasks: Task[]; notes: Note[]; projects: Project[] }) => {
+  const counts = (d: Archive) => {
     const ex = (k: Kind, xs: { id: string }[]) => xs.filter((x) => mem.get(k, x.id)).length;
-    return { t: d.tasks.length, n: d.notes.length, p: d.projects.length, clash: ex('task', d.tasks) + ex('note', d.notes) + ex('project', d.projects), done: d.tasks.filter((t) => t.completedAt).length, links: d.tasks.filter((t) => t.source).length, rec: d.tasks.filter((t) => t.recurrence).length };
+    return { t: d.tasks.length, n: d.notes.length, p: d.projects.length, clash: ex('task', d.tasks) + ex('note', d.notes) + ex('project', d.projects) + ex('filter', d.filters) + ex('template', d.templates), done: d.tasks.filter((t) => t.completedAt).length, links: d.tasks.filter((t) => t.source).length, rec: d.tasks.filter((t) => t.recurrence).length };
   };
   return (
     <div className="card">
@@ -353,12 +357,12 @@ function BackupCard() {
         try {
           const j = JSON.parse(await f.text());
           if (j.format !== 'margin-archive') throw new Error('not a Margin archive');
-          setPreview({ tasks: j.tasks || [], notes: j.notes || [], projects: j.projects || [] });
+          setPreview({ tasks: j.tasks || [], notes: j.notes || [], projects: j.projects || [], filters: j.filters || [], templates: j.templates || [] });
         } catch (err) { toast(`Couldn’t read that file: ${(err as Error).message}`); }
       }} />
       {preview && (() => { const c = counts(preview); return (
         <div className="notice info" style={{ marginTop: 10 }}>
-          <div>Archive contains {c.t} tasks ({c.done} completed, {c.rec} repeating, {c.links} linked to notes), {c.n} notes and {c.p} projects.</div>
+          <div>Archive contains {c.t} tasks ({c.done} completed, {c.rec} repeating, {c.links} linked to notes), {c.n} notes, {c.p} projects, {preview.filters.length} filters and {preview.templates.length} templates.</div>
           {c.clash > 0 && (
             <div style={{ marginTop: 6 }}>{c.clash} already exist here:
               <label style={{ display: 'inline', marginLeft: 8 }}><input type="radio" checked={mode === 'skip'} onChange={() => setMode('skip')} /> keep mine</label>

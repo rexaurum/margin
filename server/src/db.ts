@@ -83,7 +83,7 @@ export class SqlStore implements Store {
     this.putStmt.run(kind, rec.id, this.userId, JSON.stringify(data), rev, rec.updatedAt, rec.deletedAt || null);
     if (kind === 'note') this.revStmt.run(kind, rec.id, rev, JSON.stringify(data), new Date().toISOString());
     this.ftsDel.run(kind, rec.id);
-    if (!rec.deletedAt) {
+    if (!rec.deletedAt && kind !== 'filter' && kind !== 'template') {
       const title = kind === 'project' ? (rec as any).name : (rec as any).title;
       const body = kind === 'note' ? noteText(rec as Note) + ' ' + (rec as Note).tags.join(' ') : kind === 'task' ? `${(rec as Task).description || ''} ${(rec as Task).labels.join(' ')}` : '';
       this.ftsIns.run(kind, rec.id, this.userId, title || '', body);

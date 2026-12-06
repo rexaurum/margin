@@ -8,12 +8,12 @@ import { actions, getTask, settings, useData } from '../data/store';
 import { useEvents } from '../data/calendar';
 import { account } from '../data/sync';
 import { I } from '../ui/icons';
+import { usePickup, zoneAt } from '../ui/drag';
 import { InlineAdd, useSelection } from '../ui/tasks';
 
 type Mode = 'day' | '3day' | 'week' | 'month';
 const HOUR = 48; // px
 const SNAP = 15;
-const HOLD_MS = 300; // touch: hold to pick up, so a swipe still scrolls
 
 const monday = (d: string) => addDays(d, -((toDate(d).getUTCDay() + 6) % 7));
 const snap = (m: number) => Math.round(m / SNAP) * SNAP;
@@ -282,37 +282,19 @@ function useDrag() {
   const [drag, setDrag] = useState<Drag | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const active = useRef(false);
-  const justDropped = useRef(0);
-  const stop = useRef<() => void>(() => {});
-
-  useEffect(() => {
-    // once a task is picked up, the finger moves it instead of scrolling
-    const block = (e: Event) => { if (active.current && e.cancelable) e.preventDefault(); };
-    const el = rootRef.current!;
-    el.addEventListener('touchmove', block, { passive: false });
-    el.addEventListener('contextmenu', block);
-    return () => { el.removeEventListener('touchmove', block); el.removeEventListener('contextmenu', block); stop.current(); };
-  }, []);
+  const { pickup, swallowClick } = usePickup(rootRef);
 
   const startDrag: StartDrag = (e, task, grabY, resize) => {
-    if (e.button !== 0 || active.current) return;
-    stop.current();
-    const id = e.pointerId;
-    const touch = e.pointerType !== 'mouse';
-    const x0 = e.clientX, y0 = e.clientY;
-    let x = x0, y = y0, frame = 0, inside = false;
     const dur = Math.max(SNAP, task.durationMin || DEFAULT_BLOCK_MIN);
-
-    const locate = (): Drop | null => {
+    let inside = false;
+    const locate = (x: number, y: number): Drop | null => {
       if (resize) {
         const col = rootRef.current?.querySelector(`.cal-col[data-date="${resize.date}"]`);
         if (!col) return null;
         const end = snap(((y - col.getBoundingClientRect().top) / HOUR) * 60);
         return { zone: 'grid', ...resize, dur: Math.max(SNAP, Math.min(1440 - resize.startMin, end - resize.startMin)) };
       }
-      // look past an Undo message that happens to cover the spot
-      const z = document.elementsFromPoint(x, y).find((el) => rootRef.current?.contains(el))?.closest<HTMLElement>('[data-zone]');
+      const z = zoneAt(rootRef.current, x, y, '[data-zone]');
       if (!z) return null;
       const zone = z.dataset.zone as Drop['zone'];
       if (zone === 'tray') return task.recurrence ? null : { zone, date: null, startMin: null, dur };
@@ -320,61 +302,22 @@ function useDrag() {
       const m = snap(((y - grabY - z.getBoundingClientRect().top) / HOUR) * 60);
       return { zone, date: z.dataset.date!, startMin: Math.max(0, Math.min(1440 - SNAP, m)), dur };
     };
-    const update = () => setDrag({ id: task.id, title: task.title, resize: !!resize, x, y, drop: locate() });
-    const autoScroll = () => {
-      const s = scrollRef.current;
-      if (s) {
+    const move = (x: number, y: number) => setDrag({ id: task.id, title: task.title, resize: !!resize, x, y, drop: locate(x, y) });
+    pickup(e, {
+      immediate: !!resize,
+      move,
+      drop: (x, y) => { const d = locate(x, y); if (d) place(task.id, d, !!resize); },
+      end: () => setDrag(null),
+      frame: (x, y) => {
+        const s = scrollRef.current;
+        if (!s) return;
         const r = s.getBoundingClientRect();
         const top = r.top + (s.querySelector('.cal-top')?.clientHeight || 0);
         const step = y > r.bottom - 36 && y < r.bottom ? 7 : y < top + 28 && y > top ? -7 : 0;
         if (!step && y > top && y < r.bottom) inside = true; // not while passing the edge on the way in from the tray
-        if (step && inside) { s.scrollTop += step; update(); }
-      }
-      frame = requestAnimationFrame(autoScroll);
-    };
-    const begin = () => {
-      active.current = true;
-      if (touch) navigator.vibrate?.(12);
-      update();
-      frame = requestAnimationFrame(autoScroll);
-    };
-    const timer = touch && !resize ? setTimeout(begin, HOLD_MS) : undefined;
-
-    const onMove = (ev: PointerEvent) => {
-      if (ev.pointerId !== id) return;
-      x = ev.clientX; y = ev.clientY;
-      if (active.current) return update();
-      const far = Math.hypot(x - x0, y - y0);
-      if (touch && !resize) { if (far > 8) end(); } // it's a scroll
-      else if (far > 4) begin();
-    };
-    const end = () => {
-      clearTimeout(timer);
-      cancelAnimationFrame(frame);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', end);
-      window.removeEventListener('keydown', onEsc, true);
-      if (active.current) justDropped.current = Date.now();
-      active.current = false;
-      setDrag(null);
-      stop.current = () => {};
-    };
-    const onUp = (ev: PointerEvent) => {
-      if (ev.pointerId !== id) return;
-      const d = active.current ? locate() : null;
-      end();
-      if (d) place(task.id, d, !!resize);
-    };
-    const onEsc = (ev: globalThis.KeyboardEvent) => { if (ev.key === 'Escape' && active.current) { ev.stopPropagation(); end(); } };
-    stop.current = end;
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', end);
-    window.addEventListener('keydown', onEsc, true);
+        if (step && inside) { s.scrollTop += step; move(x, y); }
+      },
+    });
   };
-
-  /** the click that follows a drop isn't a tap */
-  const swallowClick = () => Date.now() - justDropped.current < 350;
   return { drag, startDrag, rootRef, scrollRef, swallowClick };
 }

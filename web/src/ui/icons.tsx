@@ -7,6 +7,8 @@ export const I = {
   inbox: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><path d="M4 13l2.5-7h11L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /><path d="M4 13h4.5l1 2h5l1-2H20" /></svg>,
   upcoming: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><rect x="4" y="5" width="16" height="15" rx="3" /><path d="M4 10h16M9 3v4M15 3v4M8 14h3M8 17h6" /></svg>,
   calendar: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><rect x="4" y="5" width="16" height="15" rx="3" /><path d="M4 10h16M9 3v4M15 3v4M9.3 10v10M14.7 10v10" /></svg>,
+  filter: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><path d="M4 6h16M7 12h10M10 18h4" /></svg>,
+  template: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><rect x="8" y="3" width="12" height="14" rx="2.5" /><path d="M16 21H7a3 3 0 0 1-3-3V8M12 8h4M12 12h4" /></svg>,
   notes: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><path d="M6 3h9l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M8.5 3v18" opacity=".5" /><path d="M11 9h5M11 13h5M11 17h3" /></svg>,
   projects: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>,
   browse: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><circle cx="6" cy="6" r="2" /><circle cx="18" cy="6" r="2" /><circle cx="6" cy="18" r="2" /><circle cx="18" cy="18" r="2" /></svg>,
