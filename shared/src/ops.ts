@@ -3,6 +3,7 @@
 // (authoritatively), so both converge on identical records and IDs.
 
 import { instantToLocal, todayIn, diffDays, addDays } from './dates';
+import { plainText } from './inline';
 import { mergeBlocks } from './merge';
 import { nextAfterCompletion } from './recurrence';
 import { normalizeQuery } from './filters';
@@ -196,8 +197,8 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         if (clash && (clash.source?.blockId !== block.id || clash.deletedAt)) taskId = `tb_${block.id}_${hash(op.opId)}`;
         if (!store.get('task', taskId)) {
           store.put('task', blankTask(taskId, at, {
-            title: block.text.trim(), ...item.fields,
-            source: { noteId: note.id, blockId: block.id, excerpt: block.text, noteTitle: note.title },
+            title: plainText(block.text).trim(), ...item.fields,
+            source: { noteId: note.id, blockId: block.id, excerpt: plainText(block.text), noteTitle: note.title },
           }));
           changed.push({ kind: 'task', id: taskId });
         }
@@ -245,8 +246,8 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
   }
 }
 
-const sameText = (a?: Pick<Block, 'type' | 'text'> | null, b?: Pick<Block, 'type' | 'text'> | null) =>
-  !!a && !!b && a.text === b.text && a.type === b.type;
+const sameText = (a?: Pick<Block, 'type' | 'text' | 'indent'> | null, b?: Pick<Block, 'type' | 'text' | 'indent'> | null) =>
+  !!a && !!b && a.text === b.text && a.type === b.type && (a.indent || 0) === (b.indent || 0);
 
 /** apply a block-level patch; concurrent edits to one block keep both versions */
 export function applyNotePatch(note: Note, p: NotePatch): { note: Note; changed: boolean; conflicts: number } {
@@ -272,12 +273,12 @@ export function applyNotePatch(note: Note, p: NotePatch): { note: Note; changed:
     if (i >= 0) {
       const cur = blocks[i];
       if (sameText(cur, u.block)) target = cur; // already applied (retry)
-      else if (!u.prev || sameText(cur, u.prev)) target = { ...cur, type: u.block.type, text: u.block.text };
+      else if (!u.prev || sameText(cur, u.prev)) target = { ...cur, type: u.block.type, text: u.block.text, indent: u.block.indent };
       else {
         // both sides edited this block: keep theirs in place, ours right after it
         conflicts++;
         const copyId = `${cur.id}~c`;
-        const copy: Block = { id: copyId, type: u.block.type, text: u.block.text, conflictOf: cur.id };
+        const copy: Block = { id: copyId, type: u.block.type, text: u.block.text, indent: u.block.indent, conflictOf: cur.id };
         const ci = blocks.findIndex((b) => b.id === copyId);
         if (ci >= 0) blocks[ci] = copy;
         else blocks.splice(i + 1, 0, copy);
@@ -316,10 +317,10 @@ export function diffNote(before: Note, after: Pick<Note, 'title' | 'blocks'> & P
     const prevId = i ? after.blocks[i - 1].id : null;
     const o = old.get(b.id);
     if (!o) upsert.push({ block: b, prev: null, after: prevId });
-    else if (!sameText(o.b, b) || o.after !== prevId) upsert.push({ block: b, prev: { type: o.b.type, text: o.b.text }, after: prevId });
+    else if (!sameText(o.b, b) || o.after !== prevId) upsert.push({ block: b, prev: { type: o.b.type, text: o.b.text, indent: o.b.indent }, after: prevId });
   });
   const keep = new Set(after.blocks.map((b) => b.id));
-  const remove = before.blocks.filter((b) => !keep.has(b.id)).map((b) => ({ id: b.id, prev: { type: b.type, text: b.text } }));
+  const remove = before.blocks.filter((b) => !keep.has(b.id)).map((b) => ({ id: b.id, prev: { type: b.type, text: b.text, indent: b.indent } }));
   if (upsert.length) p.upsert = upsert;
   if (remove.length) p.remove = remove;
   return Object.keys(p).length ? p : null;

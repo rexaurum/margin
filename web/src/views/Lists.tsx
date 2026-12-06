@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  addDays, formatDay, inboxView, MONTHS, search, todayView, toDate, upcomingView, WEEKDAYS,
+  addDays, formatDay, inboxView, plainText, MONTHS, search, todayView, toDate, upcomingView, WEEKDAYS,
   type Kind, type Note, type Project, type Task,
 } from '@margin/shared';
 import { actions, useData } from '../data/store';
@@ -146,7 +146,7 @@ export function NotesIndex() {
   );
 }
 export function NoteItem({ n }: { n: Note }) {
-  const first = n.blocks.find((b) => b.text.trim())?.text ?? '';
+  const first = plainText(n.blocks.find((b) => b.text.trim() && b.type !== 'table')?.text ?? '');
   const linked = n.blocks.filter((b) => b.taskId).length;
   return (
     <li>

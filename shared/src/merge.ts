@@ -1,7 +1,7 @@
 import type { Block } from './types';
 
 const same = (a?: Block, b?: Block) =>
-  !!a && !!b && a.type === b.type && a.text === b.text && !!a.checked === !!b.checked && (a.taskId || null) === (b.taskId || null);
+  !!a && !!b && a.type === b.type && a.text === b.text && (a.indent || 0) === (b.indent || 0) && !!a.checked === !!b.checked && (a.taskId || null) === (b.taskId || null);
 
 /**
  * Three-way, block-level merge of a note.

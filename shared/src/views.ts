@@ -1,4 +1,5 @@
 import { instantToLocal, localToInstant } from './dates';
+import { plainText } from './inline';
 import type { Note, Project, Task } from './types';
 
 export const isOpen = (t: Task) => !t.deletedAt && !t.completedAt;
@@ -106,7 +107,7 @@ export function search(q: string, data: { tasks: Task[]; notes: Note[]; projects
     const s = score(n.title, noteText(n) + ' ' + n.tags.join(' '));
     if (!s) continue;
     const block = n.blocks.find((b) => terms.every((term) => b.text.toLowerCase().includes(term))) || n.blocks.find((b) => terms.some((term) => b.text.toLowerCase().includes(term)));
-    hits.push({ kind: 'note', id: n.id, title: n.title || 'Untitled note', snippet: block?.text.slice(0, 140), blockId: block?.id, score: s });
+    hits.push({ kind: 'note', id: n.id, title: n.title || 'Untitled note', snippet: block ? plainText(block.text).slice(0, 140) : undefined, blockId: block?.id, score: s });
   }
   for (const p of data.projects) {
     if (p.deletedAt) continue;

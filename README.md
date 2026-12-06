@@ -81,6 +81,7 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 - **One mutation pipeline.** Every change is an `Op` (`put`, `complete`, `convert`, `patchNote`, …) with a unique `opId`. `applyOp` is pure and deterministic, and runs on the device right away and again on the server. The server records applied `opId`s, so retries never duplicate anything. Completing a recurring task writes a record with the ID `taskId@occurrence`, which means even a *new* op for the same occurrence is a no-op.
 - **Linked tasks.** A converted line gets the task ID `tb_<blockId>`, so reopening the preview or retrying can't make a second task. Completing a task ticks the line, and ticking the line completes the task. If the line is deleted, the task keeps a source excerpt.
 - **Notes sync per block.** Each edited block carries its previous text. If two devices change the same block, both versions are kept and the app asks which one to use. Every server version of a note is stored, so you can restore it from *Version history*.
+- **Formatting is Markdown.** Each line stores its inline Markdown. The line being edited shows the marks; the others show the result. A table is one line whose text is a Markdown table, so two devices editing the same table at once keep both copies. `[[links]]` go by note title, which keeps exports readable and lets assistants write them. If two notes share a title, the link opens the one edited last.
 - **Time.** Tasks store a local date, a wall-clock time and an IANA zone. A 9am Sydney task stays at 9am across daylight-saving changes. A relative reminder moves with its task. An absolute reminder stays at its instant.
 - **Reminders.** The server checks every 15 seconds and sends encrypted Web Push messages. Its signing keys are generated once and kept in the database, so there's nothing to configure and restoring a backup keeps devices registered. Notification buttons carry a signed token that works for that one reminder for 3 days. The machine must stay running for reminders to arrive on time.
 - **Calendars.** The server downloads each link, expands events from 90 days back to 400 days ahead and stores them outside the synced records. Links must be https on a public host, and the address is checked at connection time, so a link can't reach the server's own network. Links are never sent back to the app.
@@ -90,12 +91,13 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 ## Tests
 
 ```bash
-npm test                     # 45 unit/integration tests (domain, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 56 unit/integration tests (domain, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/calendar.py    # mouse and touch dragging, outside events (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/organise.py    # sections, boards, filters, templates (fresh data dir, same one as the server)
+MARGIN_DATA_DIR=… python3 e2e/notes.py       # formatting, note links, tables, folding (fresh data dir, same one as the server)
 python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offline reconnect (fresh data dir)
 ```
 
@@ -110,6 +112,8 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Inbox, Today (overdue group, done-today, *Clear for today.*), Upcoming agenda + unscheduled tray with drag-free *Schedule* | Implemented, tested (browser) |
 | Quick Add: dates, times, durations, deadlines, recurrence (fixed and after completion), #project, @label, p1–p4, self-corrections, locale day/month order, removable chips that turn a phrase back into plain text, multi-line capture with per-item accept | Implemented, tested (unit + browser) |
 | Notes: autosave, headings/checklists/bullets/quote/code, Markdown shortcuts, paste, tags, pins, notebooks (project collections), Markdown import/export, Trash, version history (synced accounts) | Implemented; editor tested in browser |
+| Note formatting: bold, italic, strikethrough, code, web links, numbered and nested lists, dividers, tables, headings that fold (remembered per device). Toolbar above the phone keyboard, Ctrl+B/I/E/K, Markdown as you type and on paste | Implemented, tested (unit + browser, phone and desktop) |
+| Links between notes: type `[[` to pick or create a note, *Linked from* at the bottom of each note, renaming a note updates links to it | Implemented, tested (unit + browser) |
 | Linked conversion: select lines → review → create; source jump with highlight; two-way checkbox; idempotent re-conversion; unlink; deleted-source excerpt | Implemented, tested (unit + 360px browser) |
 | Task detail: schedule/time/duration/deadline as separate fields, priority, project, labels, repeat, relative and absolute reminders with exact preview, estimate vs actual, timer that survives a reload, subtasks, duplicate, Trash/undo | Implemented; partly tested |
 | Recurrence: fixed vs completion-relative, missed occurrences skipped, undo, completion history, DST-safe | Implemented, tested (unit) |
@@ -128,7 +132,9 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Templates | Save a project as a template, edit it, or start from a ready-made one. Dates are stored as days after a start date. Creates a new project or adds to an existing one, with undo. Tested (unit + browser) |
 | Docker / Fly config | Clean build and production run verified; the Docker image itself is built by Fly on the first deploy |
 
-**Planned (build order 2–3):** table layout; note templates; extraction rules; attachments and object storage; two-way Google/Outlook calendar sync; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, workload and reports, Project Health; automations with approvals; OCR and PDF extraction through a self-hosted service (for example Tesseract); OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.
+**Planned (build order 2–3):** table layout; note templates; extraction rules; two-way Google/Outlook calendar sync; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, workload and reports, Project Health; automations with approvals; OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.
+
+**Decided against:** photo and file attachments (December 2026).
 
 **Assumptions:**
 - SQLite is used instead of PostgreSQL so one person can host Margin with one file to back up. The data access layer is small, so a PostgreSQL adapter is a contained change.
