@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDb } from './db';
+import { openDb, runDueRules } from './db';
 import { createApp } from './app';
 import { createPush } from './push';
 import { createBackup } from './backup';
@@ -34,6 +34,9 @@ if (hours > 0) {
   setInterval(() => backup.run().then((f) => console.log(`[margin] backup written ${f}`)).catch((e) => console.error('[margin] backup failed', e)), hours * 3600_000);
 }
 
+const dueRules = () => { try { runDueRules(db); } catch (e) { console.error('[margin] automations failed', e); } };
+dueRules();
+setInterval(dueRules, 60_000);
 push.start();
 calendar.start();
 app.listen(port, () => {

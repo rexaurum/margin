@@ -108,6 +108,8 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
       if (op.kind === 'task' && (cur as Task | undefined)?.snoozedUntil && !('snoozedUntil' in fields) && ('date' in fields || 'time' in fields)) fields.snoozedUntil = null;
       // a section belongs to one project
       if (op.kind === 'task' && cur && 'projectId' in fields && !('sectionId' in fields) && fields.projectId !== (cur as Task).projectId) fields.sectionId = null;
+      // a task that moves to a board it was mirrored on is simply there
+      if (op.kind === 'task' && fields.projectId && !('mirrors' in fields) && (cur as Task | undefined)?.mirrors?.some((m) => m.projectId === fields.projectId)) fields.mirrors = (cur as Task).mirrors!.filter((m) => m.projectId !== fields.projectId);
       let next: AnyRecord;
       if (cur) next = { ...cur, ...fields, updatedAt: at } as typeof cur;
       else if (op.kind === 'task') next = blankTask(op.id, at, fields as Partial<Task>);
@@ -158,7 +160,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         // ticked, undone and ticked again is a new completion; a late copy of the first one isn't
         if (before && !(before.deletedAt && at >= before.deletedAt)) return { changed, note: 'already completed' };
         store.put('task', {
-          ...task, id: recId, seriesId: task.id, occurrence: occ, recurrence: null, reminders: [], snoozedUntil: null, nextAt: null,
+          ...task, id: recId, seriesId: task.id, occurrence: occ, recurrence: null, reminders: [], snoozedUntil: null, nextAt: null, mirrors: null, ruleLog: null,
           completedAt: at, createdAt: at, updatedAt: at, rev: undefined,
         });
         changed.push({ kind: 'task', id: recId });
@@ -195,7 +197,7 @@ export function applyOp(store: Store, op: Op, opts: { tz?: string } = {}): Apply
         }
         return { changed };
       }
-      store.put('task', { ...task, completedAt: null, updatedAt: at });
+      store.put('task', { ...task, completedAt: null, archivedAt: null, updatedAt: at });
       changed.push({ kind: 'task', id: task.id });
       if (task.source) setBlock(store, task.source.noteId, task.source.blockId, { checked: false }, at, changed);
       return { changed };

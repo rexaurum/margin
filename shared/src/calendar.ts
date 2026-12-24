@@ -43,7 +43,7 @@ export const fromMin = (m: number) => `${String(Math.floor(m / 60)).padStart(2, 
 export function taskItems(tasks: Task[], from: string, to: string, tz: string, archived: Set<string> = new Set()): TaskItem[] {
   const out: TaskItem[] = [];
   for (const t of tasks) {
-    if (t.deletedAt || (t.projectId && archived.has(t.projectId))) continue;
+    if (t.deletedAt || t.archivedAt || (t.projectId && archived.has(t.projectId))) continue;
     const base = t.date || t.deadline;
     if (!base) continue;
     const add = (day: string, future: boolean) => {

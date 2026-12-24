@@ -1,233 +1,122 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { projectView, sectionOf, templateFromProject, uid, type Project, type Section, type Task } from '@margin/shared';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { archivedCards, awayIds, boardCards, boardColumns, filtering, matchCard, NO_FILTER, projectColor, type CardFilter, type Layout, type Priority } from '@margin/shared';
 import { actions, useData } from '../data/store';
-import { usePickup, zoneAt } from '../ui/drag';
 import { I } from '../ui/icons';
 import { Menu } from '../ui/Menu';
-import { ProjectPlace } from '../ui/projects';
-import { Check, InlineAdd, TaskList, TaskMeta, useSelection } from '../ui/tasks';
+import { ProjectActions } from '../ui/projects';
+import { InlineAdd, TaskList } from '../ui/tasks';
+import { AddList, Board, ListHead, StartBoard } from './Board';
+import { ArchivedSheet, FieldsSheet, RulesSheet } from './BoardSheets';
+import { BoardMonth, CardTable, Dashboard, Timeline } from './BoardViews';
 import { NoteItem } from './Lists';
 
-interface Column { id: string | null; name: string; tasks: Task[] }
+const VIEWS: [Layout, string][] = [['board', 'Board'], ['list', 'Outline'], ['table', 'Table'], ['calendar', 'Calendar'], ['timeline', 'Timeline'], ['dashboard', 'Dashboard']];
 
 export function ProjectPage() {
   const { id = '' } = useParams();
+  return <OneProject key={id} id={id} />;
+}
+
+function OneProject({ id }: { id: string }) {
   const { projects, tasks, notes, today } = useData();
   const nav = useNavigate();
-  const p = projects.find((x) => x.id === id);
-  const [tab, setTab] = useState<'tasks' | 'notes'>('tasks');
-  if (!p) return <div className="page"><p className="empty">Project not found.</p></div>;
-  const list = projectView(tasks, id);
+  const p = projects.find((x) => x.id === id && !x.deletedAt);
+  const [onNotes, setOnNotes] = useState(false);
+  const [f, setF] = useState<CardFilter>(NO_FILTER);
+  const [finding, setFinding] = useState(false);
+  const [sheet, setSheet] = useState<'rules' | 'fields' | 'archived' | null>(null);
+  if (!p) return <div className="page"><p className="empty">Project not found. <Link to="/projects">See all projects</Link></p></div>;
   const pnotes = notes.filter((n) => n.projectId === id && !n.deletedAt);
-  const sections = p.sections || [];
-  const board = p.layout === 'board';
-  const columns: Column[] = [{ id: null, name: 'No section', tasks: [] }, ...sections.map((s) => ({ id: s.id, name: s.name, tasks: [] as Task[] }))];
-  for (const t of list) columns.find((c) => c.id === sectionOf(t, p))!.tasks.push(t);
+  const all = boardCards(tasks, p, Date.now());
+  const cards = filtering(f) ? all.filter((c) => matchCard(c.task, f, today)) : all;
+  const columns = boardColumns(cards, p);
   const pm = new Map(projects.map((x) => [x.id, x]));
+  const view = VIEWS.some(([v]) => v === p.layout) ? p.layout! : 'board';
+  const away = archivedCards(tasks, p, Date.now()).length;
+  const finished = !p.archived && all.length + away > 0 && !all.some((c) => !c.task.completedAt) && tasks.some((t) => t.projectId === id && t.completedAt && !t.deletedAt);
 
   return (
-    <div className={`page${board && tab === 'tasks' ? ' wide' : ''}`}>
+    <div className={`page project${onNotes || view === 'list' || view === 'dashboard' ? '' : ' wide'}`} data-c={projectColor(p)}>
       <header className="page-head">
         <h1>{p.name}</h1><span className="spacer" />
+        {!onNotes && view !== 'dashboard' && <button className="icon-btn" aria-label="Find cards" title="Find cards" aria-pressed={finding || filtering(f)} onClick={() => { if (finding) setF(NO_FILTER); setFinding(!finding); }}><I.filter /></button>}
         <Menu label="Project options">
-          <ProjectPlace p={p} />
-          <button onClick={() => { const n = prompt('Rename project', p.name); if (n?.trim()) actions.updateProject(id, { name: n.trim() }); }}>Rename</button>
-          <button onClick={() => { const t = templateFromProject(p, tasks); nav(`/templates/${actions.save('template', null, t)}`); }}>Save as template</button>
-          <button onClick={() => actions.updateProject(id, { archived: !p.archived }, p.archived ? 'Project is active again' : 'Project archived')}>{p.archived ? 'Unarchive' : 'Archive'}</button>
-          <button className="danger" onClick={() => { actions.remove('project', id, p.name); nav('/projects'); }}>Move to Trash</button>
+          <button onClick={() => setSheet('rules')}>Automations</button>
+          <button onClick={() => setSheet('fields')}>Custom fields</button>
+          <button onClick={() => setSheet('archived')}>Archived cards{away ? ` · ${away}` : ''}</button>
+          <ProjectActions p={p} onGone={() => nav('/projects')} />
         </Menu>
       </header>
-      <div className="proj-bar">
-        <div className="seg" role="group" aria-label="Show">
-          <button aria-pressed={tab === 'tasks'} onClick={() => setTab('tasks')}>Tasks {list.length}</button>
-          <button aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>Notes {pnotes.length}</button>
-        </div>
-        {tab === 'tasks' && (
-          <div className="seg" role="group" aria-label="Layout">
-            <button aria-pressed={!board} onClick={() => actions.updateProject(id, { layout: 'list' })}>List</button>
-            <button aria-pressed={board} onClick={() => actions.updateProject(id, { layout: 'board' })}>Board</button>
-          </div>
-        )}
+      {p.archived && <div className="notice row"><span style={{ flex: 1 }}>This project is in the archive.</span><button className="btn" onClick={() => actions.archiveProject(p, false)}>Restore</button></div>}
+      {finished && <div className="notice info row"><span style={{ flex: 1 }}>Every card here is done.</span><button className="btn" onClick={() => { actions.archiveProject(p, true); nav('/projects'); }}><I.archive width={17} height={17} /> Add to archive</button></div>}
+      <div className="views" role="group" aria-label="View">
+        {VIEWS.map(([v, name]) => <button key={v} aria-pressed={!onNotes && view === v} onClick={() => { setOnNotes(false); if (v !== view) actions.updateProject(id, { layout: v }); }}>{name}</button>)}
+        <button aria-pressed={onNotes} onClick={() => setOnNotes(true)}>Notes{pnotes.length ? ` ${pnotes.length}` : ''}</button>
       </div>
-      {tab === 'notes' ? (
+      {finding && !onNotes && view !== 'dashboard' && <Finder focus f={f} set={setF} labels={all.flatMap((c) => c.task.labels)} shown={cards.length} of={all.length} />}
+      {onNotes ? (
         <>
           <button className="btn" onClick={() => nav(`/notes/${actions.createNote({ projectId: id })}`)}><I.plus width={16} height={16} /> New note in {p.name}</button>
           <ul className="note-list">{pnotes.map((n) => <NoteItem key={n.id} n={n} />)}</ul>
         </>
-      ) : board ? <Board key={id} p={p} columns={columns} today={today} projects={projects} pm={pm} /> : (
+      ) : view === 'board' ? <Board p={p} columns={columns} today={today} projects={projects} pm={pm} filtered={filtering(f)} />
+        : view === 'table' ? <><CardTable cards={columns.flatMap((c) => c.cards.map((x) => x.task))} p={p} projects={pm} /><InlineAdd defaults={{ projectId: id, sectionId: p.sections?.[0]?.id ?? null }} placeholder="Add a card" projects={projects} /></>
+        : view === 'calendar' ? <BoardMonth cards={cards} p={p} today={today} projects={projects} pm={pm} />
+        : view === 'timeline' ? <Timeline columns={columns} p={p} today={today} />
+        : view === 'dashboard' ? <Dashboard tasks={tasks} p={p} today={today} /> : (
         <>
+          {!p.sections?.length && <StartBoard p={p} loose={columns[0].cards} />}
           <InlineAdd defaults={{ projectId: id }} placeholder={`Add to ${p.name}`} projects={projects} />
-          <TaskList tasks={columns[0].tasks} today={today} projects={pm} showProject={false} />
+          <TaskList tasks={columns[0].cards.map((c) => c.task)} today={today} projects={pm} showProject={false} />
           {columns.slice(1).map((c) => (
             <section key={c.id} aria-label={c.name}>
-              <SectionHead p={p} c={c} />
-              <TaskList tasks={c.tasks} today={today} projects={pm} showProject={false} />
+              <ListHead p={p} c={c} />
+              <TaskList tasks={c.cards.map((x) => x.task)} today={today} projects={pm} showProject={false} />
               <InlineAdd defaults={{ projectId: id, sectionId: c.id }} placeholder={`Add to ${c.name}`} projects={projects} />
             </section>
           ))}
-          <AddSection p={p} />
+          <AddList p={p} />
         </>
       )}
+      {sheet === 'rules' && <RulesSheet p={p} onClose={() => setSheet(null)} />}
+      {sheet === 'fields' && <FieldsSheet p={p} onClose={() => setSheet(null)} />}
+      {sheet === 'archived' && <ArchivedSheet p={p} tasks={tasks} onClose={() => setSheet(null)} />}
     </div>
   );
 }
 
-function SectionHead({ p, c }: { p: Project; c: Column }) {
-  const list = p.sections || [];
-  const i = list.findIndex((s) => s.id === c.id);
-  const set = (sections: Section[], label?: string) => actions.updateProject(p.id, { sections }, label);
-  const shift = (n: number) => { const l = [...list]; const [s] = l.splice(i, 1); l.splice(i + n, 0, s); set(l); };
+/** narrow a board to the cards you're after */
+function Finder({ f, set, labels, shown, of, focus }: { focus?: boolean; f: CardFilter; set: (f: CardFilter) => void; labels: string[]; shown: number; of: number }) {
+  const names = [...new Map(labels.map((l) => [l.toLowerCase(), l])).values()].sort((a, b) => a.localeCompare(b));
+  const flip = <T,>(list: T[], x: T) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
   return (
-    <div className="section-head">
-      <h2>{c.name} <span className="muted small">{c.tasks.length || ''}</span></h2>
-      {i >= 0 && (
-        <Menu label={`Options for ${c.name}`}>
-          <button onClick={() => { const n = prompt('Rename section', c.name); if (n?.trim()) set(list.map((s) => (s.id === c.id ? { ...s, name: n.trim() } : s))); }}>Rename</button>
-          {i > 0 && <button onClick={() => shift(-1)}>Move earlier</button>}
-          {i < list.length - 1 && <button onClick={() => shift(1)}>Move later</button>}
-          <button className="danger" onClick={() => set(list.filter((s) => s.id !== c.id), c.tasks.length ? `Section removed. Its ${c.tasks.length} task${c.tasks.length === 1 ? ' is' : 's are'} under “No section”.` : 'Section removed')}>Remove section</button>
-        </Menu>
-      )}
-    </div>
-  );
-}
-
-function AddSection({ p }: { p: Project }) {
-  const [name, setName] = useState('');
-  const save = () => {
-    if (!name.trim()) return;
-    actions.updateProject(p.id, { sections: [...(p.sections || []), { id: uid('s_'), name: name.trim() }] });
-    setName('');
-  };
-  return (
-    <div className="add-inline add-section">
-      <I.plus />
-      <input value={name} placeholder="Add a section" aria-label="New section name" enterKeyHint="done" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
-      {name.trim() && <button className="btn primary" onClick={save}>Add</button>}
-    </div>
-  );
-}
-
-interface Drag { id: string; title: string; x: number; y: number; w: number; over: { col: string | null; before: string | null } | null }
-
-/** put a task in a column, before another task or last */
-function placeCard(id: string, col: Column, before: string | null) {
-  const rest = col.tasks.filter((t) => t.id !== id);
-  const i = before ? rest.findIndex((t) => t.id === before) : rest.length;
-  const a = rest[i - 1]?.order, b = rest[i]?.order;
-  const order = a != null && b != null ? (a + b) / 2 : a != null ? a + 1000 : b != null ? b - 1000 : Date.now();
-  const was = col.tasks.findIndex((t) => t.id === id);
-  if (was >= 0 && was === i) return; // same place
-  actions.updateTask(id, { sectionId: col.id, order }, was >= 0 ? undefined : `Moved to ${col.name}`);
-}
-
-/** phones show one full column at a time */
-function useNarrow() {
-  const [on, set] = useState(() => matchMedia('(max-width: 699px)').matches);
-  useEffect(() => { const m = matchMedia('(max-width: 699px)'); const f = () => set(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
-  return on;
-}
-
-function Board({ p, columns, today, projects, pm }: { p: Project; columns: Column[]; today: string; projects: Project[]; pm: Map<string, Project> }) {
-  const sel = useSelection();
-  const root = useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const { pickup, swallowClick } = usePickup(root);
-  const narrow = useNarrow();
-  const [at, setAt] = useState(0); // the column in view
-  const show = (i: number) => root.current?.children[i]?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', inline: 'center', block: 'nearest' });
-  // the first column only matters when something is in it
-  const shown = columns.filter((c) => c.id || c.tasks.length || columns.length === 1 || (drag && !narrow));
-  const latest = useRef(columns);
-  latest.current = columns;
-
-  const locate = (id: string, x: number, y: number): Drag['over'] => {
-    // on a phone the column in view is the target, even from the gap at the screen's edge
-    const z = zoneAt(root.current, narrow ? innerWidth / 2 : x, y, '[data-col]');
-    if (!z) return null;
-    const before = [...z.querySelectorAll<HTMLElement>('[data-card]')].find((c) => { const r = c.getBoundingClientRect(); return c.dataset.card !== id && y < r.top + r.height / 2; });
-    return { col: z.dataset.col || null, before: before?.dataset.card ?? null };
-  };
-  const start = (e: React.PointerEvent<HTMLElement>, t: Task) => {
-    if ((e.target as HTMLElement).closest('.check, .menu')) return;
-    const w = e.currentTarget.offsetWidth;
-    let edgeSince = 0;
-    const move = (x: number, y: number) => setDrag({ id: t.id, title: t.title, x, y, w, over: locate(t.id, x, y) });
-    pickup(e, {
-      move,
-      drop: (x, y) => { const o = locate(t.id, x, y); const c = o && latest.current.find((k) => k.id === o.col); if (o && c) placeCard(t.id, c, o.before); },
-      end: () => setDrag(null),
-      frame: (x, y) => {
-        const b = root.current, m = b?.closest('main');
-        if (!b || !m) return;
-        const r = b.getBoundingClientRect(), v = m.getBoundingClientRect();
-        const dx = x > r.right - 40 ? 9 : x < r.left + 40 ? -9 : 0;
-        const dy = y > Math.min(v.bottom, innerHeight - 60) - 30 ? 7 : y < v.top + 80 ? -7 : 0;
-        if (narrow) {
-          // full-width columns: rest at the edge to turn to the next one, like a page
-          if (!dx) edgeSince = 0;
-          else if (!edgeSince) edgeSince = Date.now();
-          else if (Date.now() - edgeSince > 350) {
-            const cols = [...b.querySelectorAll<HTMLElement>('[data-col]')], step = b.children[0].clientWidth + 12;
-            const i = Math.round(b.scrollLeft / step) + Math.sign(dx);
-            if (cols[i]) show(i);
-            edgeSince = Date.now() + 500;
-          }
-          if (dy) m.scrollTop += dy;
-          if (dx || dy) move(x, y);
-          return;
-        }
-        if (dx || dy) { b.scrollLeft += dx; m.scrollTop += dy; move(x, y); }
-      },
-    });
-  };
-  const onKey = (c: Column, t: Task) => (e: KeyboardEvent) => {
-    if (!e.altKey) return;
-    const i = columns.indexOf(c), k = c.tasks.indexOf(t);
-    const side = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (side && columns[i + side]) { e.preventDefault(); placeCard(t.id, columns[i + side], null); }
-    if (e.key === 'ArrowUp' && k > 0) { e.preventDefault(); placeCard(t.id, c, c.tasks[k - 1].id); }
-    if (e.key === 'ArrowDown' && k < c.tasks.length - 1) { e.preventDefault(); placeCard(t.id, c, c.tasks[k + 2]?.id ?? null); }
-  };
-
-  return (
-    <>
-    {narrow && (
-      <div className="board-tabs" role="group" aria-label="Section">
-        {shown.map((c, i) => <button key={c.id ?? 'none'} className="toggle" aria-pressed={i === at} onClick={() => show(i)}>{c.name} <span className="small">{c.tasks.length}</span></button>)}
-        <button className="toggle" aria-label="Add a section" aria-pressed={at === shown.length} onClick={() => show(shown.length)}>+</button>
+    <div className="finder" role="search" aria-label="Find cards">
+      <input className="search-input" type="search" autoFocus={focus} placeholder="Words on the card" aria-label="Words on the card" value={f.text} onChange={(e) => set({ ...f, text: e.target.value })} />
+      <div className="toggles">
+        {([['late', 'Late'], ['week', 'Next 7 days'], ['none', 'No date']] as const).map(([v, l]) => <button key={v} className="toggle" aria-pressed={f.due === v} onClick={() => set({ ...f, due: f.due === v ? 'any' : v })}>{l}</button>)}
+        {([1, 2, 3] as Priority[]).map((n) => <button key={n} className="toggle" aria-pressed={f.priorities.includes(n)} onClick={() => set({ ...f, priorities: flip(f.priorities, n) })}>P{n}</button>)}
+        {names.map((l) => <button key={l} className="toggle" aria-pressed={f.labels.includes(l)} onClick={() => set({ ...f, labels: flip(f.labels, l) })}>@{l}</button>)}
       </div>
-    )}
-    <div className={`board${drag ? ' dragging' : ''}`} ref={root} onScroll={narrow ? (e) => { const b = e.currentTarget, w = (b.children[0] as HTMLElement).offsetWidth + 12; setAt(Math.max(0, Math.min(shown.length, Math.round(b.scrollLeft / w)))); } : undefined}>
-      {shown.map((c) => {
-        const over = drag?.over && drag.over.col === c.id ? drag.over : null;
-        return (
-          <section key={c.id ?? 'none'} className={`board-col${over ? ' over' : ''}`} data-col={c.id ?? ''} aria-label={c.name}>
-            <SectionHead p={p} c={c} />
-            <ul>
-              {c.tasks.map((t) => (
-                <li key={t.id}>
-                  {over?.before === t.id && <div className="drop-line" />}
-                  <div className={`card-t${drag?.id === t.id ? ' lifted' : ''}${sel.id === t.id ? ' selected' : ''}`} data-card={t.id} onPointerDown={(e) => start(e, t)}>
-                    <Check task={t} onToggle={() => actions.complete(t.id)} />
-                    <button className="body" onKeyDown={onKey(c, t)} onClick={() => { if (!swallowClick()) sel.open(t.id); }}>
-                      <span className="title">{t.title || 'Untitled'}</span>
-                      <TaskMeta task={t} today={today} showProject={false} projects={pm} />
-                    </button>
-                    {columns.length > 1 && <Menu label={`Move “${t.title}”`}>{columns.filter((k) => k !== c).map((k) => <button key={k.id ?? 'none'} onClick={() => placeCard(t.id, k, null)}>Move to {k.name}</button>)}</Menu>}
-                  </div>
-                </li>
-              ))}
-            </ul>
-            {over && !over.before && <div className="drop-line" />}
-            <InlineAdd defaults={{ projectId: p.id, sectionId: c.id }} placeholder="Add a task" projects={projects} />
-          </section>
-        );
-      })}
-      <div className="board-col new"><AddSection p={p} /></div>
-      {drag && <div className="board-ghost" style={{ left: drag.x, top: drag.y, width: Math.min(drag.w, 240) }}>{drag.title}</div>}
+      <p className="muted small" aria-live="polite">{filtering(f) ? `${shown} of ${of} cards` : `${of} card${of === 1 ? '' : 's'}`}{filtering(f) && <button className="btn ghost" onClick={() => set(NO_FILTER)}>Clear</button>}</p>
     </div>
-    </>
+  );
+}
+
+/** every open card across projects, in one table */
+export function AllCards() {
+  const { projects, tasks, today } = useData();
+  const [f, setF] = useState<CardFilter>(NO_FILTER);
+  const pm = new Map(projects.filter((p) => !p.deletedAt).map((p) => [p.id, p]));
+  const away = awayIds(projects);
+  const all = tasks.filter((t) => t.projectId && pm.has(t.projectId) && !away.has(t.projectId) && !t.parentId && !t.deletedAt && !t.completedAt && !t.archivedAt)
+    .sort((a, b) => pm.get(a.projectId!)!.order - pm.get(b.projectId!)!.order || a.order - b.order);
+  const list = all.filter((t) => matchCard(t, f, today));
+  return (
+    <div className="page wide">
+      <header className="page-head"><h1>All cards</h1><div className="sub">{all.length} open</div></header>
+      <Finder f={f} set={setF} labels={all.flatMap((t) => t.labels)} shown={list.length} of={all.length} />
+      <CardTable cards={list} projects={pm} />
+    </div>
   );
 }

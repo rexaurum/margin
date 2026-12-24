@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { openDb } from '../src/db';
+import { openDb, runDueRules } from '../src/db';
 import { createApp } from '../src/app';
 
 const db = openDb(':memory:');
@@ -137,14 +137,47 @@ describe('server', () => {
       expect(await call('add_task', { title: 'x', parent_id: parent })).toContain('Reopen it first');
     });
 
-    it('groups and pins projects', async () => {
+    it('runs a board: lists, automations, fields and the archive', async () => {
       const call = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })) as any).content[0].text as string;
-      await call('create_project', { name: 'Sungka' });
-      expect(await call('organise_project', { project: 'sungka', group: 'Games' })).toContain('create_group=true');
-      expect(await call('organise_project', { project: 'sungka', group: 'Games', create_group: true, pinned: true })).toBe('Sungka: Games, pinned.');
-      expect(await call('list_projects', {})).toMatch(/^\[Games\]\nSungka \(pinned\) .*\n\[Not in a group\]/);
-      expect(await call('organise_project', { project: 'sungka', group: null })).toBe('Sungka: not in a group, pinned.');
-      expect(await call('organise_project', { project: 'sungka' })).toContain('Give group or pinned');
+      expect(await call('create_project', { name: 'Sungka' })).toContain('lists: To do, Doing, Done');
+      const id = (await call('add_task', { title: 'Draw the board', project: 'Sungka', section: 'To do', date: '2020-01-01' })).match(/id:(\S+)/)![1];
+      const other = (await call('add_task', { title: 'Old idea', project: 'Sungka', section: 'To do' })).match(/id:(\S+)/)![1];
+      expect(await call('update_task', { id, section: 'Done' })).toMatch(/^Updated: \[x\]/); // the Done list ticks it
+      expect(await call('update_task', { id, section: 'Doing' })).toMatch(/^Updated: \[ \].*section:Doing/); // and opens it again
+      await call('complete_task', { id });
+      expect(await call('show_board', { project: 'sungka' })).toMatch(/\[To do\] 1\n.*Old idea.*\n\n\[Doing\] 0\n\n\[Done\] 1\n\[x\] Draw the board/);
+      await call('update_task', { id: other, archived: true });
+      expect(await call('show_board', { project: 'sungka' })).toMatch(/\[To do\] 0[\s\S]*1 archived/);
+      expect(await call('list_tasks', { view: 'project', project: 'Sungka' })).not.toContain('Old idea');
+      expect(await call('add_task', { title: 'x', project: 'Sungka', fields: { Cost: 3 } })).toContain('no custom fields');
+      const pid = (await call('list_projects', {})).match(/Sungka · id:(\S+)/)![1];
+      await request(app).post('/api/sync/push').set({ Authorization: `Bearer ${token}` }).send({ ops: [{ t: 'put', kind: 'project', id: pid, opId: 'fld1', at: at(), fields: { fields: [{ id: 'c1', name: 'Cost', type: 'number' }, { id: 'c2', name: 'Stage', type: 'choice', options: ['Idea', 'Ready'] }] } }] });
+      expect(await call('add_task', { title: 'Buy shells', project: 'Sungka', date: '2020-01-01', fields: { cost: '12.5', stage: 'ready' } })).toMatch(/Cost:12.5 · Stage:Ready/);
+      expect(await call('add_task', { title: 'x', project: 'Sungka', fields: { Stage: 'Nope' } })).toContain('Choices: Idea, Ready');
+      expect(await call('organise_project', { project: 'sungka', add_lists: ['Later', 'doing'], pinned: true, color: 'teal' })).toBe('Sungka: active, pinned, lists: To do, Doing, Done, Later.');
+      expect(await call('list_tasks', { view: 'today' })).toContain('Buy shells');
+      expect(await call('organise_project', { project: 'sungka', archived: true })).toContain('in the archive');
+      expect(await call('list_tasks', { view: 'today' })).not.toContain('Buy shells'); // a finished project leaves Today
+      expect(await call('list_projects', {})).not.toContain('Sungka');
+      expect(await call('list_projects', { archived: true })).toMatch(/^Sungka · .*archived \d{4}/);
+      expect(await call('organise_project', { project: 'sungka', archived: false })).toContain('active, pinned');
+      expect(await call('organise_project', { project: 'sungka' })).toContain('Give archived');
+    });
+
+    it('runs due-date automations once per due date', async () => {
+      const push = (ops: object[]) => request(app).post('/api/sync/push').set({ Authorization: `Bearer ${token}` }).send({ ops });
+      await push([
+        { t: 'put', kind: 'project', id: 'pd', opId: 'dr1', at: at(), fields: { name: 'Due', sections: [{ id: 'l1', name: 'Later' }, { id: 'l2', name: 'Now' }], rules: [{ id: 'r1', on: 'due', days: 2, do: [{ t: 'move', sectionId: 'l2' }, { t: 'label', label: 'soon' }] }] } },
+        { t: 'put', kind: 'task', id: 'td', opId: 'dr2', at: at(), fields: { title: 'Pay', projectId: 'pd', sectionId: 'l1', deadline: '2030-01-10' } },
+      ]);
+      const get = async () => (await request(app).get('/api/export').set({ Authorization: `Bearer ${token}` })).body.tasks.find((t: any) => t.id === 'td');
+      expect(runDueRules(db, Date.parse('2030-01-07T01:00:00Z'))).toBe(0);
+      expect(runDueRules(db, Date.parse('2030-01-08T03:00:00Z'))).toBe(1);
+      expect(await get()).toMatchObject({ sectionId: 'l2', labels: ['soon'] });
+      await push([{ t: 'put', kind: 'task', id: 'td', opId: 'dr3', at: at(), fields: { sectionId: 'l1' } }]);
+      expect(runDueRules(db, Date.parse('2030-01-09T03:00:00Z'))).toBe(0); // moved back by hand: left alone
+      await push([{ t: 'put', kind: 'task', id: 'td', opId: 'dr4', at: at(), fields: { deadline: '2030-02-10' } }]);
+      expect(runDueRules(db, Date.parse('2030-02-08T03:00:00Z'))).toBe(1); // a new due date counts again
     });
 
     it('chooses what is next and finds free time', async () => {

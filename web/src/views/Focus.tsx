@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { addDays, filterTasks, formatDay, formatDuration, newOp, toDate, WEEKDAYS, type FocusSession } from '@margin/shared';
+import { addDays, awayIds, filterTasks, formatDay, formatDuration, newOp, toDate, WEEKDAYS, type FocusSession } from '@margin/shared';
 import { actions, dispatch, getTask, toast, useData } from '../data/store';
 import { focus, leftOf, setPrefs, useFocus, usePrefs } from '../data/focus';
 import { pushActive } from '../data/push';
@@ -33,7 +33,7 @@ export function FocusPage() {
   useSecond(!!s?.endsAt);
   const [pick, setPick] = useState(params.get('for') || '');
   const [custom, setCustom] = useState(false);
-  const archived = new Set(projects.filter((p) => p.archived).map((p) => p.id));
+  const archived = awayIds(projects);
   const open = filterTasks(tasks, { sort: 'date' }, today, archived);
   const now = open.filter((t) => (t.date && t.date <= today) || t.deadline === today);
   const rest = open.filter((t) => !now.includes(t)).slice(0, 200);

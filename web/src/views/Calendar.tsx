@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  addDays, addMonths, DEFAULT_BLOCK_MIN, eventItems, formatDay, formatTime, fromMin, instantToLocal, isOpen, layoutDay, localToInstant, MONTHS, taskItems, toDate, WEEKDAYS,
+  addDays, addMonths, awayIds, DEFAULT_BLOCK_MIN, eventItems, formatDay, formatTime, fromMin, instantToLocal, isOpen, layoutDay, localToInstant, MONTHS, taskItems, toDate, WEEKDAYS,
   type CalItem, type EventItem, type Task, type TaskItem,
 } from '@margin/shared';
 import { actions, getTask, settings, useData } from '../data/store';
@@ -39,7 +39,7 @@ export function CalendarPage() {
   const last = days[days.length - 1];
   const { events, calendars } = useEvents(first, last);
   const colors = new Map(calendars.map((c) => [c.id, c]));
-  const archived = useMemo(() => new Set(projects.filter((p) => p.archived).map((p) => p.id)), [projects]);
+  const archived = useMemo(() => awayIds(projects), [projects]);
   const items = useMemo(() => {
     const m = new Map<string, CalItem[]>(days.map((d) => [d, []]));
     for (const i of eventItems(events, first, last, tz)) m.get(i.date)!.push(i);

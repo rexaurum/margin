@@ -28,7 +28,7 @@ export function Capture({ onClose, projects, initial }: { onClose: () => void; p
   const [notice, setNotice] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const nav = useNavigate();
-  const ctx = { today: todayLocal(), locale: settings.locale, projects: projects.filter((p) => !p.deletedAt) };
+  const ctx = { today: todayLocal(), locale: settings.locale, projects: projects.filter((p) => !p.deletedAt && !p.archived) };
 
   useEffect(() => { ref.current?.focus(); }, [mode]);
   useEffect(() => { sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ mode, text, title })); }, [mode, text, title]);

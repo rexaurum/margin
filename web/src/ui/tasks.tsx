@@ -36,7 +36,7 @@ export function Check({ task, onToggle }: { task: Task; onToggle: () => void }) 
   );
 }
 
-export function TaskMeta({ task, today, showProject = true, projects }: { task: Task; today: string; showProject?: boolean; projects: Map<string, Project> }) {
+export function TaskMeta({ task, today, showProject = true, labels = true, projects }: { labels?: boolean; task: Task; today: string; showProject?: boolean; projects: Map<string, Project> }) {
   const bits: JSX.Element[] = [];
   const late = task.date && task.date < today && !task.completedAt;
   if (task.date && task.date !== today) bits.push(<span key="d" className={late ? 'late' : ''}>{formatDay(task.date, today)}</span>);
@@ -46,7 +46,7 @@ export function TaskMeta({ task, today, showProject = true, projects }: { task: 
   if (task.recurrence) bits.push(<span key="r" title={describeRecurrence(task.recurrence)}><I.repeat /><span className="sr-only">Repeats {describeRecurrence(task.recurrence)}</span></span>);
   if (task.priority < 4) bits.push(<span key="p" className={`prio p${task.priority}`}>P{task.priority}</span>);
   if (showProject) bits.push(<span key="pr">{task.projectId ? `# ${projects.get(task.projectId)?.name ?? 'Project'}` : 'Inbox'}</span>);
-  for (const l of task.labels) bits.push(<span key={'l' + l}>@{l}</span>);
+  if (labels) for (const l of task.labels) bits.push(<span key={'l' + l}>@{l}</span>);
   if (task.source) bits.push(<span key="s"><I.link />{task.source.noteTitle || 'Note'}</span>);
   const subs = [...mem.tasks.values()].filter((t) => t.parentId === task.id && !t.deletedAt);
   if (subs.length) bits.push(<span key="sub">{subs.filter((s) => s.completedAt).length}/{subs.length}</span>);
@@ -90,7 +90,7 @@ export function TaskList({ tasks, today, projects, showProject = true, action }:
 export function InlineAdd({ defaults = {}, placeholder = 'Add a task', projects, autoFocus, onDone }: { autoFocus?: boolean; onDone?: () => void; defaults?: Partial<Task>; placeholder?: string; projects: Project[] }) {
   const [text, setText] = useState('');
   const [literal, setLiteral] = useState<[number, number][]>([]);
-  const parsed = text.trim() ? parseQuickAdd(text, { today: todayLocal(), locale: settings.locale, projects: projects.filter((p) => !p.deletedAt), literal }) : null;
+  const parsed = text.trim() ? parseQuickAdd(text, { today: todayLocal(), locale: settings.locale, projects: projects.filter((p) => !p.deletedAt && !p.archived), literal }) : null;
   const save = () => {
     if (!parsed || !parsed.title) return;
     let projectId = parsed.projectId ?? defaults.projectId ?? null;

@@ -55,7 +55,7 @@ export function TemplatePage() {
         <h1>{t.name}</h1><span className="spacer" />
         <Menu label="Template options">
           <button onClick={() => { const n = prompt('Rename template', t.name); if (n?.trim()) save({ name: n.trim() }); }}>Rename</button>
-          <button onClick={() => save({ layout: t.layout === 'board' ? 'list' : 'board' })}>New projects start as a {t.layout === 'board' ? 'list' : 'board'}</button>
+          <button onClick={() => save({ layout: t.layout === 'list' ? 'board' : 'list' })}>New projects open as {t.layout === 'list' ? 'a board' : 'an outline'}</button>
           <button className="danger" onClick={() => { actions.remove('template', id, t.name); nav('/templates'); }}>Move to Trash</button>
         </Menu>
       </header>
@@ -78,13 +78,13 @@ export function TemplatePage() {
       {[null, ...t.sections.map((s) => s.id)].map((sid) => {
         const s = t.sections.find((x) => x.id === sid);
         return (
-          <section key={sid ?? 'none'} aria-label={s?.name || 'No section'}>
+          <section key={sid ?? 'none'} aria-label={s?.name || 'No list'}>
             {s && (
               <div className="section-head">
                 <h2>{s.name}</h2>
                 <Menu label={`Options for ${s.name}`}>
-                  <button onClick={() => { const n = prompt('Rename section', s.name); if (n?.trim()) save({ sections: t.sections.map((x) => (x.id === s.id ? { ...x, name: n.trim() } : x)) }); }}>Rename</button>
-                  <button className="danger" onClick={() => save({ sections: t.sections.filter((x) => x.id !== s.id) })}>Remove section, keep tasks</button>
+                  <button onClick={() => { const n = prompt('Rename list', s.name); if (n?.trim()) save({ sections: t.sections.map((x) => (x.id === s.id ? { ...x, name: n.trim() } : x)) }); }}>Rename</button>
+                  <button className="danger" onClick={() => save({ sections: t.sections.filter((x) => x.id !== s.id) })}>Remove list, keep tasks</button>
                 </Menu>
               </div>
             )}
@@ -101,7 +101,7 @@ export function TemplatePage() {
           </section>
         );
       })}
-      <AddLine placeholder="Add a section" onAdd={(v) => save({ sections: [...t.sections, { id: uid('s_'), name: v }] })} />
+      <AddLine placeholder="Add a list" onAdd={(v) => save({ sections: [...t.sections, { id: uid('s_'), name: v }] })} />
     </div>
   );
 }

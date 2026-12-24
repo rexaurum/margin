@@ -2,7 +2,9 @@ import { instantToLocal, localToInstant } from './dates';
 import { plainText } from './inline';
 import type { Note, Project, Task } from './types';
 
-export const isOpen = (t: Task) => !t.deletedAt && !t.completedAt;
+export const isOpen = (t: Task) => !t.deletedAt && !t.completedAt && !t.archivedAt;
+/** projects whose tasks stay out of every other view */
+export const awayIds = (projects: Project[]) => new Set(projects.filter((p) => p.archived).map((p) => p.id));
 export const isCompletionRecord = (t: Task) => !!t.seriesId;
 
 /** day a task is "due" for list purposes: its scheduled date, else deadline */
@@ -29,7 +31,7 @@ export function todayView(tasks: Task[], today: string, archived: Set<string> = 
       if (instantToLocal(Date.parse(t.completedAt), tz).date >= today || (t.occurrence && t.occurrence === today)) doneToday.push(t);
       continue;
     }
-    if (t.parentId) continue;
+    if (t.parentId || t.archivedAt) continue;
     const d = t.date;
     const dl = t.deadline;
     if ((d && d < today) || (!d && dl && dl < today)) overdue.push(t);
@@ -42,11 +44,11 @@ export function todayView(tasks: Task[], today: string, archived: Set<string> = 
   return { overdue, due, doneToday, missed };
 }
 
-export function upcomingView(tasks: Task[], today: string, days = 14) {
+export function upcomingView(tasks: Task[], today: string, archived: Set<string> = new Set()) {
   const groups = new Map<string, Task[]>();
   const unscheduled: Task[] = [];
   for (const t of tasks) {
-    if (!isOpen(t) || t.parentId) continue;
+    if (!isOpen(t) || t.parentId || (t.projectId && archived.has(t.projectId))) continue;
     const d = t.date;
     if (!d) {
       if (!t.deadline) unscheduled.push(t);
@@ -57,7 +59,6 @@ export function upcomingView(tasks: Task[], today: string, days = 14) {
     push(groups, d, t);
   }
   const keys = [...groups.keys()].sort();
-  void days;
   return { days: keys.map((k) => ({ date: k, tasks: groups.get(k)!.sort(sortTasks) })), unscheduled };
 }
 function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
@@ -104,7 +105,7 @@ export function search(q: string, data: { tasks: Task[]; notes: Note[]; projects
   for (const t of data.tasks) {
     if (t.deletedAt || t.seriesId) continue;
     const s = score(t.title, `${t.description || ''} ${t.labels.join(' ')} ${t.source?.excerpt || ''}`);
-    if (s) hits.push({ kind: 'task', id: t.id, title: t.title, snippet: t.completedAt ? 'Completed' : undefined, score: s + (t.completedAt ? 0 : 0.5) });
+    if (s) hits.push({ kind: 'task', id: t.id, title: t.title, snippet: t.completedAt ? 'Completed' : t.archivedAt ? 'Archived' : undefined, score: s + (isOpen(t) ? 0.5 : 0) });
   }
   for (const n of data.notes) {
     if (n.deletedAt) continue;
@@ -116,7 +117,7 @@ export function search(q: string, data: { tasks: Task[]; notes: Note[]; projects
   for (const p of data.projects) {
     if (p.deletedAt) continue;
     const s = score(p.name);
-    if (s) hits.push({ kind: 'project', id: p.id, title: p.name, score: s + 1 });
+    if (s) hits.push({ kind: 'project', id: p.id, title: p.name, snippet: p.archived ? 'In the archive' : undefined, score: s + (p.archived ? 0 : 1) });
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit);
 }

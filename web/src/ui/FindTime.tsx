@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { addDays, eventItems, findSlots, formatDay, formatDuration, formatTime, fromMin, taskItems, type Slot, type Task } from '@margin/shared';
+import { addDays, awayIds, eventItems, findSlots, formatDay, formatDuration, formatTime, fromMin, taskItems, type Slot, type Task } from '@margin/shared';
 import { actions, useData } from '../data/store';
 import { useEvents } from '../data/calendar';
 import { I } from './icons';
@@ -26,7 +26,7 @@ export function FindTime({ task, onClose }: { task: Task; onClose: () => void })
   }, [onClose]);
   const to = addDays(from, LOOK - 1);
   const { events, calendars, state } = useEvents(from, to);
-  const archived = new Set(projects.filter((p) => p.archived).map((p) => p.id));
+  const archived = awayIds(projects);
   const busy = [...eventItems(events, from, to, tz), ...taskItems(tasks.filter((t) => !t.completedAt), from, to, tz, archived).filter((i) => i.task.id !== task.id || i.future)];
   const wrong = min(hours.to) <= min(hours.from);
   const slots = dur && !wrong && state !== 'loading' ? findSlots(busy, { duration: dur, from, days: LOOK, start: min(hours.from), end: min(hours.to), tz, now, count: more }) : [];
