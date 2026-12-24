@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  addDays, eventItems, filterTasks, formatDay, formatDuration, formatTime, fromMin, groupTasks, inboxView, markdownToBlocks, parseQuickAdd, reviewMarkdown, reviewWeek, todayView, weekLabel, weekStart, weekSummary, type Task,
+  addDays, awayIds, eventItems, filterTasks, formatDay, formatDuration, formatTime, fromMin, groupTasks, inboxView, markdownToBlocks, parseQuickAdd, reviewMarkdown, reviewWeek, todayView, weekLabel, weekStart, weekSummary, type Task,
 } from '@margin/shared';
 import { actions, settings, toast, useData } from '../data/store';
 import { useEvents } from '../data/calendar';
@@ -26,7 +26,7 @@ export function ReviewPage() {
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(d)); }, [d]);
   const set = (f: Partial<Draft>) => { setD({ ...d, ...f }); if ('step' in f) document.querySelector('.main')?.scrollTo(0, 0); };
 
-  const archived = useMemo(() => new Set(projects.filter((p) => p.archived).map((p) => p.id)), [projects]);
+  const archived = useMemo(() => awayIds(projects), [projects]);
   const pm = new Map(projects.map((p) => [p.id, p]));
   const s = useMemo(() => weekSummary(data, d.from, tz), [data.tasks, data.habits, data.habitDays, data.focus, d.from, tz]);
   const inbox = inboxView(tasks);

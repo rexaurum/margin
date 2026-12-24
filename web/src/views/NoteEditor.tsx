@@ -5,7 +5,7 @@ import {
   safeHref, suggestNotes, toggleMark, uid,
   type Block, type BlockType, type Note, type Parsed, type Project, type Task,
 } from '@margin/shared';
-import { actions, dispatch, getNote, mem, settings, toast, useVersion } from '../data/store';
+import { act, actions, dispatch, getNote, mem, settings, toast, useVersion } from '../data/store';
 import { account, api, useSync } from '../data/sync';
 import { I } from '../ui/icons';
 import { Chips } from '../ui/Chips';
@@ -365,7 +365,7 @@ export function NoteEditor({ projects }: { projects: Project[] }) {
                       linkable ? <span className="sel-dot" aria-hidden>{isSel && <I.check />}</span> : task ? <I.link /> : null
                     ) : b.type === 'check' ? (
                       <button className={`box${checked ? ' on' : ''}${task ? ' linked' : ''}`} aria-label={`${checked ? 'Untick' : 'Tick'} “${b.text}”${task ? ' (linked task)' : ''}`}
-                        onClick={() => { commit(); dispatch(newOp('checkBlock', { noteId: id, blockId: b.id, checked: !checked })); }}>
+                        onClick={() => { commit(); act([newOp('checkBlock', { noteId: id, blockId: b.id, checked: !checked })]); }}>
                         {checked && <I.check />}
                       </button>
                     ) : b.type === 'bullet' ? <span className="bullet" /> : b.type === 'number' ? <span className="num">{nums[i]}.</span>
@@ -522,7 +522,7 @@ function History({ note, onClose, onRestore }: { note: Note; onClose: () => void
 interface Proposal { blockId: string; source: string; title: string; parsed: Parsed; literal: [number, number][]; accept: boolean }
 
 export function ConvertSheet({ note, blockIds, projects, onClose }: { note: Note; blockIds: string[]; projects: Project[]; onClose: (done: boolean) => void }) {
-  const ctx = { today: todayLocal(), locale: settings.locale, projects: projects.filter((p) => !p.deletedAt) };
+  const ctx = { today: todayLocal(), locale: settings.locale, projects: projects.filter((p) => !p.deletedAt && !p.archived) };
   const [items, setItems] = useState<Proposal[]>(() =>
     note.blocks.filter((b) => blockIds.includes(b.id) && b.text.trim()).map((b) => {
       const source = plainText(b.text);

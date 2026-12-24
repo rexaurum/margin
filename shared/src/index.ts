@@ -14,3 +14,5 @@ export * from './inline';
 export * from './links';
 export * from './routines';
 export * from './groups';
+export * from './boards';
+export * from './rules';

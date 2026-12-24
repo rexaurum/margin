@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { doneDates, dueHabitReminder, dueReminders, inboxView, reminderBody, todayView, type Project } from '@margin/shared';
-import { dismissToast, settings, toast, useData, useRejected, useSaveError, useToasts } from './data/store';
+import { awayIds, doneDates, dueHabitReminder, dueReminders, inboxView, reminderBody, todayView, type Project } from '@margin/shared';
+import { dismissToast, runDueRules, settings, toast, useData, useRejected, useSaveError, useToasts } from './data/store';
 import { syncNow, useSync } from './data/sync';
 import { pushActive } from './data/push';
 import { I } from './ui/icons';
@@ -11,9 +11,9 @@ import { useSelection } from './ui/tasks';
 import { Browse, Completed, Inbox, NotesIndex, Search, Today, Trash, Upcoming } from './views/Lists';
 import { NoteEditor } from './views/NoteEditor';
 import { Settings } from './views/Settings';
-import { Projects } from './views/Projects';
+import { ArchivePage, Projects } from './views/Projects';
 import { ProjectNav } from './ui/projects';
-import { ProjectPage } from './views/Project';
+import { AllCards, ProjectPage } from './views/Project';
 import { FilterPage, FiltersPage, NewFilter, useFilterData } from './views/Filters';
 import { TemplatePage, TemplatesPage } from './views/Templates';
 import { FocusBar, FocusPage } from './views/Focus';
@@ -33,7 +33,7 @@ export function App() {
   const saveError = useSaveError();
   const rejected = useRejected();
   const open = data.tasks.filter((t) => !t.deletedAt);
-  const todayCount = (() => { const v = todayView(open, data.today); return v.overdue.length + v.missed.length + v.due.length; })();
+  const todayCount = (() => { const v = todayView(open, data.today, awayIds(data.projects)); return v.overdue.length + v.missed.length + v.due.length; })();
 
   // global shortcuts: q = quick add, n = new note, / = search
   useEffect(() => {
@@ -101,6 +101,8 @@ export function App() {
           <Route path="/notes" element={<NotesIndex />} />
           <Route path="/notes/:id" element={<NoteRoute projects={data.projects} />} />
           <Route path="/projects" element={<Projects />} />
+          <Route path="/projects/archive" element={<ArchivePage />} />
+          <Route path="/projects/table" element={<AllCards />} />
           <Route path="/projects/:id" element={<ProjectPage />} />
           <Route path="/filters" element={<FiltersPage />} />
           <Route path="/filters/new" element={<NewFilter />} />
@@ -181,9 +183,10 @@ function useReminders() {
   const { tasks, projects, habits, habitDays } = useData();
   useEffect(() => {
     const check = () => {
+      runDueRules();
       if (pushActive() && navigator.onLine) return; // the server sends these
       const fired = new Set<string>(JSON.parse(localStorage.getItem('margin.fired') || '[]'));
-      const archived = new Set(projects.filter((p) => p.archived).map((p) => p.id));
+      const archived = awayIds(projects);
       const now = Date.now();
       for (const t of tasks) {
         if (t.projectId && archived.has(t.projectId)) continue;

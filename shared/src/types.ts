@@ -16,22 +16,59 @@ export interface BaseRecord {
   rev?: number; // server sequence number of the last change
 }
 
-/** a heading for projects, one level deep; it never holds tasks or notes itself */
+/** project groups were removed (December 2026); old records still sync and restore so nothing is lost */
 export interface Group extends BaseRecord { name: string; order: number }
 
-export interface Section { id: ID; name: string }
+export type Color = 'green' | 'teal' | 'blue' | 'violet' | 'rose' | 'red' | 'amber' | 'olive';
+
+/** a list (column) on a project's board */
+export interface Section { id: ID; name: string; color?: Color | null; /** warn above this many open cards */ limit?: number | null }
+
+/** an extra detail the cards of one project have */
+export interface CustomField { id: ID; name: string; type: 'text' | 'number' | 'date' | 'choice' | 'check'; options?: string[]; /** also show it on the front of the card */ front?: boolean }
+export type FieldValue = string | number | boolean | null;
+
+export type RuleAction =
+  | { t: 'done' } | { t: 'archive' } | { t: 'top' }
+  | { t: 'move'; sectionId: ID }
+  | { t: 'label' | 'unlabel'; label: string }
+  | { t: 'priority'; priority: Priority }
+  | { t: 'cover'; color: Color | null }
+  /** days from today; null clears it */
+  | { t: 'date' | 'deadline'; days: number | null };
+/** "when this happens to a card, do that" */
+export interface Rule {
+  id: ID;
+  /** put in a list, ticked, a number of days before it's due, or a button on the card */
+  on: 'moved' | 'done' | 'due' | 'button';
+  /** moved: which list */
+  sectionId?: ID | null;
+  /** due: days before the due date; negative = after it */
+  days?: number;
+  /** button: its name */
+  name?: string;
+  do: RuleAction[];
+  off?: boolean;
+}
+
+export type Layout = 'board' | 'list' | 'table' | 'calendar' | 'timeline' | 'dashboard';
 
 export interface Project extends BaseRecord {
   name: string;
-  color?: string | null;
+  color?: Color | null;
+  /** finished and put away: its tasks leave every other view until it's restored */
   archived?: boolean;
+  archivedAt?: string | null;
   order: number;
-  /** the group it's in; one that's gone counts as none */
+  /** the group it was in, before groups were removed */
   parentId?: ID | null;
   pinned?: boolean;
   /** in display order; a task whose section is gone shows under "No section" */
   sections?: Section[] | null;
-  layout?: 'list' | 'board' | null;
+  /** unset = board */
+  layout?: Layout | null;
+  fields?: CustomField[] | null;
+  rules?: Rule[] | null;
 }
 
 export type RecurrenceFreq = 'day' | 'week' | 'month' | 'year';
@@ -93,6 +130,15 @@ export interface Task extends BaseRecord {
   seriesId?: ID | null;
   occurrence?: string | null;
   order: number;
+  /** put away without finishing or deleting it */
+  archivedAt?: string | null;
+  cover?: Color | null;
+  /** values of the project's custom fields, by field id */
+  custom?: Record<ID, FieldValue> | null;
+  /** other boards it also shows on, each with its own place */
+  mirrors?: { projectId: ID; sectionId: ID | null; order: number }[] | null;
+  /** due rules that have run, and for which due date, so none runs twice */
+  ruleLog?: Record<ID, string> | null;
   estimateMin?: number | null;
   actualMin?: number | null;
   source?: SourceLink | null;
@@ -125,7 +171,7 @@ export interface FilterQuery {
   when: 'any' | 'today' | 'overdue' | 'week' | 'month' | 'dated' | 'none';
   deadline: 'any' | 'week' | 'set';
   priorities: Priority[];
-  /** project ids; 'inbox' for tasks without one; 'group:<id>' for whatever is in a group */
+  /** project ids; 'inbox' for tasks without one; older filters may hold 'group:<id>' */
   projects: string[];
   labels: string[];
   notLabels: string[];
@@ -148,9 +194,11 @@ export interface TemplateTask {
   labels: string[];
   sectionId?: ID | null;
   parentKey?: string | null;
+  cover?: Color | null;
+  custom?: Record<ID, FieldValue> | null;
   recurrence?: Recurrence | null;
 }
-export interface Template extends BaseRecord { name: string; sections: Section[]; tasks: TemplateTask[]; layout?: Project['layout']; order: number }
+export interface Template extends BaseRecord { name: string; sections: Section[]; tasks: TemplateTask[]; layout?: Project['layout']; color?: Color | null; fields?: CustomField[] | null; rules?: Rule[] | null; order: number }
 
 export interface Habit extends BaseRecord {
   name: string;

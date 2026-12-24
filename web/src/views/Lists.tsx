@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  addDays, formatDay, inboxView, plainText, MONTHS, search, todayView, toDate, upcomingView, upNext, WEEKDAYS,
+  activeProjects, addDays, archivedProjects, awayIds, formatDay, inboxView, plainText, MONTHS, search, todayView, toDate, upcomingView, upNext, WEEKDAYS,
   type Kind, type Note, type Project, type Task,
 } from '@margin/shared';
 import { actions, useData } from '../data/store';
@@ -15,7 +15,7 @@ const pmapOf = (ps: Project[]) => new Map(ps.map((p) => [p.id, p]));
 export function Today() {
   const { tasks, projects, today, tz } = useData();
   const { v, next } = useMemo(() => {
-    const archived = new Set(projects.filter((p) => p.archived).map((p) => p.id));
+    const archived = awayIds(projects);
     return { v: todayView(tasks, today, archived, tz), next: upNext(tasks, today, tz, archived) };
   }, [tasks, projects, today, tz]);
   const rest = (l: Task[]) => l.filter((t) => t.id !== next?.id); // it has its own place at the top
@@ -107,7 +107,7 @@ export function Inbox() {
 
 export function Upcoming() {
   const { tasks, projects, today } = useData();
-  const v = useMemo(() => upcomingView(tasks, today), [tasks, today]);
+  const v = useMemo(() => upcomingView(tasks, today, awayIds(projects)), [tasks, projects, today]);
   const pm = pmapOf(projects);
   const [scheduling, setScheduling] = useState<string | null>(null);
   return (
@@ -213,7 +213,7 @@ export function Completed() {
 }
 
 export function Trash() {
-  const { tasks, notes, projects, filters, templates, habits, groups } = useData();
+  const { tasks, notes, projects, filters, templates, habits } = useData();
   const items: { kind: Kind; id: string; title: string; at: string }[] = [
     ...tasks.filter((t) => t.deletedAt && !t.seriesId).map((t) => ({ kind: 'task' as const, id: t.id, title: t.title, at: t.deletedAt! })),
     ...notes.filter((n) => n.deletedAt).map((n) => ({ kind: 'note' as const, id: n.id, title: n.title || 'Untitled note', at: n.deletedAt! })),
@@ -221,7 +221,6 @@ export function Trash() {
     ...filters.filter((f) => f.deletedAt).map((f) => ({ kind: 'filter' as const, id: f.id, title: f.name, at: f.deletedAt! })),
     ...templates.filter((t) => t.deletedAt).map((t) => ({ kind: 'template' as const, id: t.id, title: t.name, at: t.deletedAt! })),
     ...habits.filter((h) => h.deletedAt).map((h) => ({ kind: 'habit' as const, id: h.id, title: h.name, at: h.deletedAt! })),
-    ...groups.filter((g) => g.deletedAt).map((g) => ({ kind: 'group' as const, id: g.id, title: g.name, at: g.deletedAt! })),
   ].sort((a, b) => (b.at > a.at ? 1 : -1));
   return (
     <div className="page">
@@ -251,7 +250,8 @@ export function Browse() {
         <Link to="/focus"><I.focus /> Focus timer</Link>
         <Link to="/review"><I.review /> Weekly review</Link>
         <Link to="/projects"><I.projects /> Projects</Link>
-        {projects.filter((p) => !p.deletedAt && !p.archived && p.pinned).sort((a, b) => a.order - b.order).map((p) => <Link key={p.id} to={`/projects/${p.id}`} style={{ paddingLeft: 36 }}># {p.name}</Link>)}
+        {activeProjects(projects).filter((p) => p.pinned).map((p) => <Link key={p.id} to={`/projects/${p.id}`} style={{ paddingLeft: 36 }}># {p.name}</Link>)}
+        {archivedProjects(projects).length > 0 && <Link to="/projects/archive"><I.archive /> Archive</Link>}
         <Link to="/filters"><I.filter /> Filters</Link>
         {filters.filter((f) => !f.deletedAt).sort((a, b) => a.order - b.order).map((f) => <Link key={f.id} to={`/filters/${f.id}`} style={{ paddingLeft: 36 }}>{f.name}</Link>)}
         <Link to="/templates"><I.template /> Templates</Link>

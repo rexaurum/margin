@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { Router, json as jsonBody } from 'express';
 import * as webpush from 'web-push';
 import { doneDates, dueHabitReminder, dueReminders, habitDayId, habitStreak, isActive, isOpen, reminderBody, snoozeInstant, type Op, type Project, type Task } from '@margin/shared';
-import { allRecords, applyOps, getRecord, type DB } from './db';
+import { allRecords, applyOps, applyWithRules, getRecord, type DB } from './db';
 import { rateLimit, requireAuth, type AuthedRequest } from './auth';
 
 interface Sub { id: string; user_id: string; endpoint: string; p256dh: string; auth: string; created_at: string }
@@ -205,7 +205,7 @@ export function createPush(db: DB, opts: { publicUrl?: string; send?: PushSender
     const op = (action === 'done'
       ? { ...base, t: 'complete', id: p.t, occurrence: p.o }
       : { ...base, t: 'put', kind: 'task', id: p.t, fields: { snoozedUntil: snoozeInstant('10m', now, u.tz) } }) as Op;
-    const [r] = applyOps(db, p.u, [op], u.tz);
+    const [r] = applyWithRules(db, p.u, [op], u.tz);
     if (!r.ok) return res.status(500).json({ error: r.error });
     res.json({ ok: true });
   });

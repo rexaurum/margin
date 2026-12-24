@@ -9,6 +9,7 @@ import { FindTime } from './FindTime';
 import { pushActive } from '../data/push';
 import { I } from './icons';
 import { ProjectOptions } from './projects';
+import { CardExtras } from './cards';
 import { Check, TaskList, todayLocal } from './tasks';
 
 export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () => void; projects: Project[] }) {
@@ -41,9 +42,11 @@ export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () 
         <span className="muted small">{task.projectId ? pmap.get(task.projectId)?.name : 'Inbox'}</span>
         <span style={{ flex: 1 }} />
         <button className="icon-btn" onClick={() => { const nid = actions.createTask({ ...strip(task), title: task.title + ' (copy)', source: null, completedAt: null, nextAt: null }); nav(`?task=${nid}`, { replace: true }); }} aria-label="Duplicate" title="Duplicate">⧉</button>
+        <button className="icon-btn" onClick={() => actions.archiveCards([task.id], !task.archivedAt, task.archivedAt ? 'Out of the archive' : 'Archived')} aria-label={task.archivedAt ? 'Take out of the archive' : 'Archive this task'} title={task.archivedAt ? 'Take out of the archive' : 'Archive'} aria-pressed={!!task.archivedAt}><I.archive /></button>
         <button className="icon-btn" onClick={() => { actions.remove('task', task.id, task.title); onClose(); }} aria-label="Move to Trash" title="Move to Trash"><I.trash /></button>
       </div>
 
+      {task.archivedAt && <div className="notice info">This is in the archive, so it’s out of your lists.</div>}
       <div className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', gap: 10 }}>
         <div style={{ paddingTop: 9 }}><Check task={task} onToggle={() => (task.completedAt ? actions.reopen(task.id) : actions.complete(task.id))} /></div>
         <textarea className="detail-title" rows={1} value={title} aria-label="Task title" ref={(el) => { if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; } }}
@@ -99,13 +102,14 @@ export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () 
       </div>
       {!!(task.projectId && pmap.get(task.projectId)?.sections?.length) && (
         <div className="field">
-          <label htmlFor="f-sec">Section</label>
+          <label htmlFor="f-sec">List</label>
           <select id="f-sec" value={sectionOf(task, pmap.get(task.projectId)) ?? ''} onChange={(e) => set({ sectionId: e.target.value || null }, 'Moved')}>
-            <option value="">No section</option>
+            <option value="">No list</option>
             {pmap.get(task.projectId)!.sections!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </div>
       )}
+      <CardExtras task={task} projects={projects} />
       <LabelsField task={task} onSet={set} />
       <RepeatField task={task} onSet={set} />
       <RemindersField task={task} tz={tz} onSet={set} />
@@ -268,8 +272,8 @@ function AddSubtask({ parent }: { parent: Task }) {
   return (
     <div className="add-inline">
       <I.plus />
-      <input value={v} placeholder="Add subtask" aria-label="Add subtask" onChange={(e) => setV(e.target.value)} onKeyDown={(e) => {
-        if (e.key === 'Enter' && v.trim()) { actions.createTask({ title: v.trim(), parentId: parent.id, projectId: parent.projectId }); setV(''); }
+      <input value={v} placeholder="Add subtask, e.g. Book hall friday" aria-label="Add subtask" onChange={(e) => setV(e.target.value)} onKeyDown={(e) => {
+        if (e.key === 'Enter' && v.trim()) { const p = parseQuickAdd(v, { today: todayLocal(), locale: settings.locale }); actions.createTask({ title: p.title || v.trim(), date: p.date ?? null, time: p.time ?? null, deadline: p.deadline ?? null, priority: p.priority, labels: p.labels, parentId: parent.id, projectId: parent.projectId }); setV(''); }
       }} />
     </div>
   );

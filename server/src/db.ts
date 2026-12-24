@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { applyOp, noteText, type AnyRecord, type Kind, type Note, type Op, type RecordOf, type Store, type Task } from '@margin/shared';
+import { applyOp, dueRuleOps, followUps, noteText, todayIn, type AnyRecord, type Kind, type Note, type Op, type RecordOf, type Store, type Task } from '@margin/shared';
 
 export type DB = Database.Database;
 
@@ -157,4 +157,31 @@ export function ftsSearch(db: DB, userId: string, q: string, limit = 20): { kind
   const match = terms.map((t) => `"${t}"*`).join(' ');
   return db.prepare(`SELECT kind, id, title, snippet(search_fts, 4, '', '', '…', 16) AS snippet FROM search_fts
     WHERE search_fts MATCH ? AND user_id=? ORDER BY rank LIMIT ?`).all(match, userId, limit) as any;
+}
+
+/** for changes made here rather than in the app: apply them, then whatever the board's automations add */
+export function applyWithRules(db: DB, userId: string, ops: Op[], tz: string): OpResult[] {
+  const ids = [...new Set(ops.flatMap((o) => (o.t === 'put' && o.kind === 'task') || o.t === 'complete' ? [o.id] : []))];
+  const before = new Map(ids.map((id) => [id, getRecord(db, userId, 'task', id)]));
+  const results = applyOps(db, userId, ops, tz);
+  if (results.some((r) => !r.ok || r.duplicate)) return results;
+  for (const id of ids) {
+    const after = getRecord(db, userId, 'task', id);
+    const p = after?.projectId ? getRecord(db, userId, 'project', after.projectId) : undefined;
+    if (!p?.rules?.length) continue;
+    const more = followUps(before.get(id), after, p, { today: todayIn(tz), tasks: allRecords(db, userId, 'task') });
+    if (more.length) results.push(...applyOps(db, userId, more, tz));
+  }
+  return results;
+}
+
+/** due-date automations for everyone; safe to run as often as you like */
+export function runDueRules(db: DB, now = Date.now()): number {
+  let n = 0;
+  const users = db.prepare(`SELECT DISTINCT u.id, u.tz FROM users u JOIN records r ON r.user_id=u.id WHERE r.kind='project' AND r.deleted_at IS NULL AND r.data LIKE '%"on":"due"%'`).all() as { id: string; tz: string }[];
+  for (const u of users) {
+    const ops = dueRuleOps(allRecords(db, u.id, 'task'), allRecords(db, u.id, 'project'), todayIn(u.tz, now), new Date(now).toISOString());
+    if (ops.length) n += applyOps(db, u.id, ops, u.tz).filter((r) => r.ok && !r.duplicate).length;
+  }
+  return n;
 }
