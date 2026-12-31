@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { awayIds, doneDates, dueHabitReminder, dueReminders, inboxView, reminderBody, todayView, type Project } from '@margin/shared';
 import { dismissToast, runDueRules, settings, toast, useData, useRejected, useSaveError, useToasts } from './data/store';
@@ -21,6 +21,9 @@ import { HabitPage, HabitsPage } from './views/Habits';
 import { ReviewPage } from './views/Review';
 import { useFocusClock } from './data/focus';
 import { CalendarPage } from './views/Calendar';
+
+// Social Studio is a big part of the app that many visits never open, so it loads when it's first needed
+const Studio = lazy(() => import('./views/studio'));
 
 export function App() {
   const data = useData();
@@ -73,6 +76,7 @@ export function App() {
         <NavLink className="nav-item" to="/upcoming"><I.upcoming /> Upcoming</NavLink>
         <NavLink className="nav-item" to="/calendar"><I.calendar /> Calendar</NavLink>
         <NavLink className="nav-item" to="/notes"><I.notes /> Notes</NavLink>
+        <NavLink className="nav-item" to="/studio"><I.publish /> Social Studio</NavLink>
         <NavLink className="nav-item" to="/habits"><I.habit /> Habits</NavLink>
         <NavLink className="nav-item" to="/focus"><I.focus /> Focus</NavLink>
         <NavLink className="nav-item" to="/review"><I.review /> Weekly review</NavLink>
@@ -111,6 +115,7 @@ export function App() {
           <Route path="/templates/:id" element={<TemplatePage />} />
           <Route path="/habits" element={<HabitsPage />} />
           <Route path="/habits/:id" element={<HabitPage />} />
+          <Route path="/studio/*" element={<Suspense fallback={<div className="page"><p className="empty" role="status">Loading…</p></div>}><Studio /></Suspense>} />
           <Route path="/focus" element={<FocusPage />} />
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/search" element={<Search />} />
@@ -126,7 +131,7 @@ export function App() {
         {sel.id && <TaskDetail key={sel.id} id={sel.id} onClose={sel.close} projects={data.projects} />}
       </aside>
 
-      {!loc.pathname.startsWith('/notes/') && loc.pathname !== '/calendar' && (
+      {!loc.pathname.startsWith('/notes/') && loc.pathname !== '/calendar' && !loc.pathname.startsWith('/studio') && (
         <button className="fab" onClick={() => setCapture({ mode: 'task' })} aria-label="Capture a task or note"><I.plus width={26} height={26} /></button>
       )}
       <nav className="bottom-nav" aria-label="Main">

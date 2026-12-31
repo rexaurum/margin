@@ -9,10 +9,11 @@ import { mcpHandler } from './mcp';
 import { createPush } from './push';
 import type { createBackup } from './backup';
 import { createCalendar } from './calendar';
+import { createSocial, type Social } from './social';
 
-export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush>; calendar?: ReturnType<typeof createCalendar>; backup?: ReturnType<typeof createBackup> }
+export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush>; calendar?: ReturnType<typeof createCalendar>; social?: Social; backup?: ReturnType<typeof createBackup> }
 
-export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }), calendar = createCalendar(db, { publicUrl }), backup }: AppOptions) {
+export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }), calendar = createCalendar(db, { publicUrl }), social = createSocial(db, { publicUrl }), backup }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -25,7 +26,7 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
   app.use(['/api', '/mcp'], (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
@@ -105,6 +106,7 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
   // --- background reminders -----------------------------------------------
   app.use('/api/push', push.router);
   app.use('/api/calendars', calendar.router);
+  app.use('/api/social', social.router);
 
   // --- tokens for assistants / API ----------------------------------------
   app.get('/api/tokens', signedIn, (req, res) => {
@@ -134,7 +136,7 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
   });
 
   // --- MCP ----------------------------------------------------------------
-  const mcp = mcpHandler(db, () => publicUrl || '');
+  const mcp = mcpHandler(db, () => publicUrl || '', social);
   app.all('/mcp', json, mcp);
   app.all('/mcp/:token', json, mcp);
 
