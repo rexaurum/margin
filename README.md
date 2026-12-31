@@ -6,7 +6,7 @@ Margin is a free, self-hosted notes and tasks app. You can write a thought down,
 - **Sync server:** Node and SQLite in a single small process that you host.
 - **MCP endpoint:** lets Claude or ChatGPT search, read, add and update your tasks and notes, with the same rules as the app.
 
-There are no plans, trials, credits, ads or paid feature flags. The only cost is whatever you pay to host it. The optional *Publish* section also needs an account with Post for Me, a separate paid service.
+There are no plans, trials, credits, ads or paid feature flags. The only cost is whatever you pay to host it. *Social Studio* talks to each platform directly, with no publishing service in between. X is the one platform that charges for its API.
 
 ---
 
@@ -54,7 +54,9 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
 | `MARGIN_PUBLIC_URL` | (request host) | Public base URL used in generated MCP addresses |
 | `MARGIN_ALLOW_SIGNUP` | `0` | Set to `1` to let more people create accounts. Each account is a separate private space. |
 | `MARGIN_BACKUP_HOURS` | 24 | Online SQLite backup interval. Up to 14 copies are kept in `data/backups/`, using at most 40% of the disk. Each copy is checked, and none is written without room for it. Settings shows the last one. Set to `0` to disable. |
-| `MARGIN_POSTFORME_KEY` | (off) | Post for Me API key. Turns on *Publish* for the server's owner. |
+| `MARGIN_MEDIA_MB` | 400 | How much of the disk Social Studio's library may use. At least 120 MB always stays free. |
+| `MARGIN_SECRET_KEY` | (a file) | Optional. Encrypts social account access. Without it, a key is made once in `data/social.key`. |
+| `MARGIN_LINKEDIN_VERSION` | 202611 | LinkedIn API version. When LinkedIn retires it, Margin tries newer ones by itself. |
 
 **Resources:** about 60 MB of RAM when idle. Storage is the database plus 14 backups. A personal workload is easily under 100 MB.
 
@@ -71,15 +73,31 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
 
 Treat a connection address like a password, and revoke it in Settings if it leaks. Revoked tokens stop working immediately. Full OAuth for connectors is planned.
 
-## Publish videos to your pages
+## Social Studio
 
-*Publish* schedules one video to many YouTube, Facebook, Instagram, TikTok and Threads pages. [Post for Me](https://www.postforme.dev) delivers it, using platform apps that are already approved.
+Write a post once and send it to Facebook Pages, Instagram, Threads, YouTube (and Shorts), TikTok, LinkedIn, X, Pinterest and Bluesky, now or later. The server sends it, so your devices can be off.
 
-1. Create a **Quick Start** project at postforme.dev, then an API key.
-2. On Fly.io, open the app's **Secrets** and add the key as `MARGIN_POSTFORME_KEY`. Elsewhere, set it as an environment variable and restart.
-3. In Margin, open **Publish → Pages**, connect each page, and give pages of the same brand the same brand name.
+**Turning a platform on.** Open **Social Studio → Accounts**. Bluesky needs only an app password. Every other platform accepts posts only from a registered developer app, so you make a small one of your own, once. The setup screen lists the steps, the return address to paste, and what to expect:
 
-Limits in this version: one video per post (no photos or text-only posts), no view counts, and assistants can't see or create posts. Publish needs a connection, and its posts aren't in the JSON export (they are in the server backups).
+| Platform | Cost | Works for your own accounts | Limits worth knowing |
+| --- | --- | --- | --- |
+| Bluesky | Free | Straight away | No view counts |
+| YouTube, Shorts | Free | Yes, no audit for public uploads since November 2026 | 100 uploads a day. Press *Publish app* on Google's consent screen, or access ends every 7 days |
+| Facebook Pages | Free | Yes, for Pages you manage | Not personal profiles. Switch the Meta app to *Live* |
+| Instagram | Free | Yes, Business or Creator accounts | Pictures between 4:5 and 1.91:1 in the feed |
+| Threads | Free | Yes, once you add yourself as a tester | |
+| TikTok | Free | To your TikTok inbox: you finish the post in the app | Direct public posting needs TikTok's audit, and TikTok says it doesn't approve tools made only for your own accounts. Videos only here |
+| LinkedIn | Free | Your own profile | Connect again every 60 days. Company pages and numbers need an API that only registered businesses can get |
+| X | About US$0.015 a post, US$0.20 with a link | Yes | Reading numbers is off until you turn it on |
+| Pinterest | Free | After Pinterest grants *Standard* access | Use a business account |
+
+Facebook, Instagram, Threads and Pinterest fetch your media from Margin, so `MARGIN_PUBLIC_URL` must be a public https address.
+
+**The library** holds pictures and videos for posts only; tasks and notes still have no attachments. Files clear out a week after they've posted (two if something failed) unless you choose *Always keep*. Keep your originals.
+
+**Writing help** works through your connected assistant for free, or in the composer with your own Anthropic key.
+
+**Moving servers:** take `social.key` along with the database, or connect the accounts again. Backups hold account access only in encrypted form, and the key is never in them. Posts and media aren't in the JSON export.
 
 ## Architecture
 
@@ -98,14 +116,14 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 - **Calendars.** The server downloads each link, expands events from 90 days back to 400 days ahead and stores them outside the synced records. Links must be https on a public host, and the address is checked at connection time, so a link can't reach the server's own network. Links are never sent back to the app.
 - **Records.** Tasks, notes, projects, filters, templates, habits, habit days and focus sessions all sync through the same pipeline. A habit day's ID is `habitId@date`, so two devices can't count it twice. Creating a focus session adds its minutes to the task inside the same change, so retries don't add them again. A board's lists, custom fields and automations live on their project, so if two offline devices both change one project's lists, the last change wins. Tasks are never lost: an unknown list shows as "No list". Project groups were removed in December 2026; their old records still sync and restore, and nothing shows them.
 - **Automations.** Rules never run inside `applyOp`. Whoever makes a change (the app, an assistant, or the Done button on a reminder) calls `followUps`, which returns ordinary ops to send after it. No rule runs twice for one change, so rules can't loop. Due-date rules run on the server every minute, or in the app when there's no account. Each task records which due date a rule has handled (`ruleLog`), so a card moved back by hand stays there.
-- **Publishing.** Kept apart from the synced records: its own tables (`publish_*`), its own routes, online only, and only for the server's owner with a signed-in session. Videos go from the device straight to Post for Me's storage, which deletes them after posting. Three rules stop a post going out early or twice. Every save must say *draft*, *now* or a time. A post is marked `sending` before the request, and if no answer comes, the checker finds it by its external ID instead of sending it again. Changes stop 2 minutes before a post is due. Post for Me treats a missing time as "immediately", so drafts are also sent with a date a year away. Account records there include login tokens; `postforme.ts` picks out the few fields that may leave it.
+- **Social Studio** (`shared/src/social.ts`, `shared/src/insights.ts`, `server/src/social/`, `web/src/views/studio/`). Its own tables (`social_*`) and routes (`/api/social`), online only, for signed-in sessions. `engine.ts` holds the rule everything follows: a post never goes out early, and never twice. Each account's copy is a row with its own progress. The one request that makes a post real is marked first (`commit`); if its answer is lost, the platform is asked what happened (`settle`) before anything is sent again, and if it can't say, a person decides. A post more than 3 hours late asks instead of sending. Platforms are small adapters behind one interface (`platforms/types.ts`); adding one means adding a file. Tokens and app secrets are encrypted with AES-256-GCM, bound to their row. Assistants can read and save drafts, never schedule or publish.
 - **Offline.** A service worker caches the app. Data lives in IndexedDB, and changes queue in a durable outbox until the server acknowledges them. A change and its queue entry are stored in one transaction. If the device can't store it, a banner says so and the app keeps trying. If the server refuses a change, it stays under *Settings → changes need attention* until you send it again or discard it.
 - **Signing in.** A device remembers whose data it holds (`margin.owner`). Signing back in to the same account sends only the changes made since and takes everything newer. A first sign-in compares each record and uploads only what the account lacks or has an older copy of. A different account replaces the data on the device, after asking. Revoking access is authoritative: a 401 stops sync, and local data stays on the device.
 
 ## Tests
 
 ```bash
-npm test                     # 113 unit/integration tests (publishing, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 171 unit/integration tests (Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
@@ -116,8 +134,8 @@ MARGIN_DATA_DIR=… python3 e2e/boards.py      # boards, table, calendar, timeli
 MARGIN_DATA_DIR=… python3 e2e/notes.py       # formatting, note links, tables, folding (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/routines.py    # habits, focus timer, weekly review (fresh data dir, same one as the server)
 MARGIN_DATA_DIR=… python3 e2e/safety.py      # forces the situations that could lose a change (fresh data dir, same one as the server)
-MARGIN_POSTFORME_KEY=test MARGIN_POSTFORME_URL=http://localhost:8799 npm start   # then, with a fresh data dir:
-python3 e2e/publish.py       # pages, upload, scheduling, results, retries, against a stand-in for Post for Me
+npx tsx e2e/studio-server.ts /tmp/fresh   # Margin with pretend platforms, on :8787
+python3 e2e/studio.py        # connecting, writing, uploading, calendar, sending, lost answers, repeats, numbers; phone and desktop
 python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offline reconnect (fresh data dir)
 ```
 
@@ -158,15 +176,15 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Mirrored cards | One card on several boards, with its own place on each. Automations run only on its own project's board. Tested (unit + browser) |
 | Saved filters | Built from date, deadline, priority, project, labels (with or without), words, sort and grouping, with a live count. Tasks added inside a filter pick up its project, label, date or priority. Tested (unit + browser) |
 | Templates | Save a project as a template, edit it, or start from a ready-made one. Dates are stored as days after a start date. Creates a new project or adds to an existing one, with undo. Tested (unit + browser) |
-| Publish | Pages grouped by brand, one video to many pages, a caption per page, YouTube and TikTok settings, drafts, scheduling, post now, results per page with a push alert, and a retry for the pages that failed. Posts show on the calendar. Tested (unit + server + browser) against a stand-in; **not yet tried with a real Post for Me account** |
+| Social Studio | Nine platforms by their own APIs, brands, a composer with previews and a version per account, library, calendar with dragging, several at once, repeating posts, templates, receipts, retries, insights, CSV and printed reports, writing help, assistant drafts. Tested (unit + server + browser, phone and desktop) against stand-ins that follow each platform's documentation; **not yet tried with real accounts** |
 | Habits | On certain days or a number of times a week, with streaks, a 12-week history you can correct, pausing, and a reminder that's skipped once it's ticked (with a Done button). Shown on Today, folded to one line once all are done. Tested (unit + server + browser) |
 | Focus timer | Sessions with breaks (longer after every fourth), pause, custom lengths, and a bar on every page. Time is added to the chosen task once, and can be removed. Runs from clock times, so closing the app loses nothing; the server sends the alert if reminders are on. One timer per device. Tested (unit + server + browser) |
 | Weekly review | Five steps: look back, Inbox, overdue, week ahead, finish. Saves a note tagged `weekly-review`. A half-done review stays on the device. Tested (unit + browser) |
 | Docker / Fly config | Clean build and production run verified; the Docker image itself is built by Fly on the first deploy |
 
-**Planned (build order 2–3):** view counts for published posts; publishing tools for assistants, with approval in Margin; note templates; extraction rules; two-way Google/Outlook calendar sync; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, workload and reports, Project Health; OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.
+**Planned (build order 2–3):** note templates; extraction rules; two-way Google/Outlook calendar sync; shared workspaces with owner/admin/member/guest roles, invitations, project messaging, workload and reports, Project Health; OAuth for MCP connectors; native widgets and watch apps. None of these will ever be paywalled.
 
-**Decided against:** photo and file attachments; project groups (both December 2026).
+**Decided against:** photo and file attachments on tasks and notes (Social Studio's library is separate); project groups (both December 2026).
 
 **Assumptions:**
 - SQLite is used instead of PostgreSQL so one person can host Margin with one file to back up. The data access layer is small, so a PostgreSQL adapter is a contained change.

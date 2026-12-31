@@ -24,7 +24,7 @@ function world(platform: Platform, answer: (s: Seen) => Reply, o: { content?: Pa
     const u = new URL(url), raw = init.body as any, headers = new Headers(init.headers); let body: any = raw, bytes = 0;
     if (typeof raw === 'string') { try { body = JSON.parse(raw); } catch { body = Object.fromEntries(new URLSearchParams(raw)); } }
     else if (raw instanceof Blob) { bytes = (await raw.arrayBuffer()).byteLength; body = null; }
-    else if (raw instanceof FormData) { body = Object.fromEntries([...raw].map(([a, b]) => [a, typeof b === 'string' ? b : `file:${(b as File).size}`])); }
+    else if (raw instanceof FormData) { body = Object.fromEntries([...(raw as any)].map(([a, b]) => [a, typeof b === 'string' ? b : `file:${(b as File).size}`])); }
     const s = { method: init.method!, url: u, path: u.pathname, headers, body, bytes }; seen.push(s);
     const r = answer(s); if (r instanceof Error) throw r;
     return new Response([204, 304].includes(r.status || 200) ? null : r.text ?? JSON.stringify(r.json ?? {}), { status: r.status || 200, headers: r.headers });
@@ -151,11 +151,11 @@ describe('X', () => {
 describe('LinkedIn', () => {
   it('escapes reserved characters and marks up hashtags', () => { expect(littleText('Hi (all) a_b #Two_words')).toBe('Hi \\(all\\) a\\_b {hashtag|\\#|Two\\_words}'); });
   it('uploads a video by the given ranges, waits, posts, and reads the post’s name from the header', async () => {
-    let n = 0; const w = world('linkedin', (s) => (s.url.search.includes('initializeUpload') ? { json: { value: { video: 'urn:li:video:1', uploadToken: '', uploadInstructions: [{ uploadUrl: 'https://www.linkedin.com/dms-uploads/a', firstByte: 0, lastByte: 599 }, { uploadUrl: 'https://www.linkedin.com/dms-uploads/b', firstByte: 600, lastByte: 999 }] } } } : s.method === 'PUT' ? { text: '', headers: { ETag: `"e${++n}"` } } : s.path.includes('/videos/') ? { json: { status: 'AVAILABLE' } } : s.path.endsWith('/posts') ? { status: 201, text: '', headers: { 'x-restli-id': 'urn:li:ugcPost:42' } } : { json: {} }), { media: [file('video')], account: { remoteId: 'urn:li:person:p' } });
+    let n = 0; const w = world('linkedin', (s): Reply => (s.url.search.includes('initializeUpload') ? { json: { value: { video: 'urn:li:video:1', uploadToken: '', uploadInstructions: [{ uploadUrl: 'https://www.linkedin.com/dms-uploads/a', firstByte: 0, lastByte: 599 }, { uploadUrl: 'https://www.linkedin.com/dms-uploads/b', firstByte: 600, lastByte: 999 }] } } } : s.method === 'PUT' ? { text: '', headers: { ETag: `"e${++n}"` } } : s.path.includes('/videos/') ? { json: { status: 'AVAILABLE' } } : s.path.endsWith('/posts') ? { status: 201, text: '', headers: { 'x-restli-id': 'urn:li:ugcPost:42' } } : { json: {} }), { media: [file('video')], account: { remoteId: 'urn:li:person:p' } });
     expect(await w.go()).toMatchObject({ remoteId: 'urn:li:ugcPost:42', url: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:42/' }); expect(w.seen.filter((s) => s.method === 'PUT').map((s) => s.bytes)).toEqual([600, 400]); expect(w.seen.find((s) => s.url.search.includes('finalizeUpload'))!.body.finalizeUploadRequest.uploadedPartIds).toEqual(['e1', 'e2']); expect(w.find(/posts/).headers.get('linkedin-version')).toMatch(/^\d{6}$/);
   });
   it('moves on when an API version is retired, and never guesses about a lost post', async () => {
-    let old = ''; const w = world('linkedin', (s) => { const v = s.headers.get('linkedin-version')!; if (!old) old = v; return v === old ? { status: 426, json: { code: 'NONEXISTENT_VERSION' } } : { status: 201, text: '', headers: { 'x-restli-id': 'urn:li:share:1' } }; }, { account: { remoteId: 'urn:li:person:p' } }); await w.go(); expect(w.seen.length).toBe(2);
+    let old = ''; const w = world('linkedin', (s): Reply => { const v = s.headers.get('linkedin-version')!; if (!old) old = v; return v === old ? { status: 426, json: { code: 'NONEXISTENT_VERSION' } } : { status: 201, text: '', headers: { 'x-restli-id': 'urn:li:share:1' } }; }, { account: { remoteId: 'urn:li:person:p' } }); await w.go(); expect(w.seen.length).toBe(2);
     const l = world('linkedin', () => lost(), { account: { remoteId: 'urn:li:person:p' } }); await expect(l.go()).rejects.toMatchObject({ kind: 'lost' }); expect(await l.api.settle(l.job)).toBe('unknown');
   });
 });
