@@ -17,7 +17,7 @@ const file = (kind: 'image' | 'video', size = 1000, more: Partial<MediaFile> = {
   const f = path.join(dir, `f${++k}`); fs.writeFileSync(f, Buffer.alloc(size, 5)); fs.writeFileSync(`${f}.small`, Buffer.alloc(500, 5));
   return { id: `m${k}`, name: `m${k}`, kind, mime: kind === 'video' ? 'video/mp4' : 'image/jpeg', size, width: 1080, height: 1920, duration: kind === 'video' ? 30 : null, alt: `alt ${k}`, ready: true, keep: false, createdAt: '', file: (v = '') => (v ? `${f}.${v}` : f), has: (v) => v === 'small', ...more };
 };
-function world(platform: Platform, answer: (s: Seen) => Reply, o: { content?: Partial<SocialContent>; text?: string; media?: MediaFile[]; format?: SocialFormat; account?: Partial<Acct>; board?: string; options?: Record<string, boolean>; thumbnail?: MediaFile } = {}) {
+function world(platform: Platform, answer: (s: Seen) => Reply, o: { content?: Partial<SocialContent>; text?: string; media?: MediaFile[]; format?: SocialFormat; account?: Partial<Acct>; board?: string; options?: Record<string, boolean>; thumbnail?: MediaFile; claimed?: string[] } = {}) {
   const seen: Seen[] = [];
   let t = Date.parse('2027-01-01T00:00:00Z');
   const http = createHttp(async (url, init) => {
@@ -30,7 +30,7 @@ function world(platform: Platform, answer: (s: Seen) => Reply, o: { content?: Pa
     return new Response([204, 304].includes(r.status || 200) ? null : r.text ?? JSON.stringify(r.json ?? {}), { status: r.status || 200, headers: r.headers });
   });
   const state: Record<string, any> = {}, account: Acct = { id: 'acc', remoteId: 'ACC', name: 'Noynoy', handle: 'noynoy', token: 'TOKEN', scopes: [], meta: {}, ...o.account }, content = { ...emptySocial(), ...o.content };
-  const job: Job = { http, now: () => t, account, app: { id: 'APP', secret: 'SECRET', options: o.options || {} }, content, text: o.text ?? 'Hello #world', format: o.format || 'post', board: o.board, media: o.media || [], thumbnail: o.thumbnail, startedAt: t, state, save: (p) => { Object.assign(state, p); },
+  const job: Job = { http, now: () => t, account, app: { id: 'APP', secret: 'SECRET', options: o.options || {} }, content, text: o.text ?? 'Hello #world', format: o.format || 'post', board: o.board, claimed: (id) => (o.claimed || []).includes(id), media: o.media || [], thumbnail: o.thumbnail, startedAt: t, state, save: (p) => { Object.assign(state, p); },
     async commit(go) { state.commit = t; try { return await go(); } catch (e) { if (e instanceof SocialError && e.kind !== 'lost') state.commit = undefined; throw e; } }, address: (m, v) => `https://margin.test/file/${m.id}${v ? `-${v}` : ''}.jpg` };
   const api = APIS[platform];
   /** run it the way the engine does, through every wait */
@@ -60,7 +60,15 @@ describe('Facebook', () => {
   it('finds a post whose answer was lost', async () => {
     const w = world('facebook', (s) => (s.path.endsWith('/feed') ? lost() : { json: { data: [{ id: 'ACC_1', message: 'Something else', created_time: '2027-01-01T00:00:05+0000' }, { id: 'ACC_2', message: 'Hello #world', created_time: '2027-01-01T00:00:05+0000', permalink_url: 'https://www.facebook.com/2' }] } }));
     await expect(w.go()).rejects.toMatchObject({ kind: 'lost' }); expect(await w.api.settle(w.job)).toMatchObject({ done: true, remoteId: 'ACC_2' });
-    const old = world('facebook', () => ({ json: { data: [{ id: 'ACC_2', message: 'Hello #world', created_time: '2026-12-20T00:00:05+0000' }] } })); old.state.commit = old.job.now(); expect(await old.api.settle(old.job)).toBe('absent');
+    const old = world('facebook', () => ({ json: { data: [{ id: 'ACC_2', message: 'Hello #world', created_time: '2026-12-20T00:00:05+0000' }] } })); old.state.commit = old.job.now(); expect(await old.api.settle(old.job)).toBe('unseen');
+    const same = world('facebook', () => ({ json: { data: [{ id: 'ACC_2', message: 'Hello #world', created_time: '2027-01-01T00:00:05+0000' }] } }), { claimed: ['ACC_2'] }); same.state.commit = same.job.now(); expect(await same.api.settle(same.job)).toBe('unseen'); // another post's receipt
+  });
+});
+
+describe('Facebook, when in doubt', () => {
+  it('never calls a video or a story absent just because it isn’t listed', async () => {
+    for (const [media, format] of [[file('video'), 'post'], [file('image'), 'story']] as const) { const w = world('facebook', () => ({ json: { data: [] } }), { media: [media], format }); w.state.commit = w.job.now(); expect(await w.api.settle(w.job)).toBe('unknown'); }
+    const two = world('facebook', () => ({ json: { data: ['1', '2'].map((id) => ({ id, message: 'Hello #world', created_time: '2027-01-01T00:00:05+0000' })) } })); two.state.commit = two.job.now(); expect(await two.api.settle(two.job)).toBe('unknown');
   });
 });
 
@@ -110,7 +118,7 @@ describe('YouTube', () => {
   it('notices when the lost upload had finished', async () => { const w = world('youtube', yt({ drop: 1000 }), { ...base, media: [file('video')] }); await expect(w.go()).rejects.toMatchObject({ kind: 'lost' }); expect(await w.api.settle(w.job)).toMatchObject({ wait: 1000 }); await w.go(); expect(w.seen.filter((s) => s.bytes === 1000).length).toBe(1); });
   it('sets a thumbnail, reports rejections, and says when YouTube changed the audience', async () => {
     const w = world('youtube', yt({ status: { privacyStatus: 'private' } }), { ...base, media: [file('video')], thumbnail: file('image') }); expect((await w.go()).note).toContain('YouTube set it to private'); expect(w.find(/thumbnails\/set/).url.searchParams.get('videoId')).toBe('VID');
-    await expect(world('youtube', yt({ status: { rejectionReason: 'copyright' } }), { ...base, media: [file('video')] }).go()).rejects.toThrow(/copyright/);
+    await expect(world('youtube', yt({ status: { rejectionReason: 'copyright' } }), { ...base, media: [file('video')] }).go()).rejects.toMatchObject({ kind: 'failed', message: expect.stringContaining('copyright') });
     await expect(world('youtube', () => ({ status: 403, json: { error: { errors: [{ reason: 'quotaExceeded' }] } } }), { ...base, media: [file('video')] }).go()).rejects.toMatchObject({ kind: 'rate' });
   });
 });
@@ -128,6 +136,7 @@ describe('TikTok', () => {
     expect((await w.go()).url).toBe('https://www.tiktok.com/@noynoy/video/7512345678901234567'); expect(w.find(/video\/init/).body.post_info).toMatchObject({ privacy_level: 'PUBLIC_TO_EVERYONE', disable_comment: false, disable_duet: true, disable_stitch: true, brand_organic_toggle: true, brand_content_toggle: false });
   });
   it('sends large files in pieces, the last one taking the rest', async () => { const size = 100 * 1024 * 1024, w = world('tiktok', tt(), { media: [file('video', size)] }); await w.go(); const p = w.seen.filter((s) => s.method === 'PUT'); expect(w.seen[0].body.source_info.total_chunk_count).toBe(3); expect(p.length).toBe(3); expect(p.reduce((n, s) => n + s.bytes, 0)).toBe(size); }, 30_000);
+  it('doesn’t assume an upload failed when TikTok doesn’t say', async () => { const w = world('tiktok', tt({ status: 'PROCESSING_UPLOAD' }), { media: [file('video')] }); w.state.publishId = 'v'; expect(await w.api.settle(w.job)).toMatchObject({ wait: 5000 }); expect(w.state.sent).toBe(true); });
   it('explains the unapproved-app rule in plain words', async () => { await expect(world('tiktok', tt({ error: 'unaudited_client_can_only_post_to_private_accounts' }), { media: [file('video')] }).go()).rejects.toThrow(/inbox/); });
 });
 

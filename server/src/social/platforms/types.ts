@@ -15,6 +15,8 @@ export interface Job extends Ctx {
   media: MediaFile[]; thumbnail?: MediaFile; startedAt: number;
   /** progress that survives a restart */
   state: Record<string, any>; save(patch: Record<string, any>): void;
+  /** already the receipt of another post on this account */
+  claimed(remoteId: string): boolean;
   /** wraps the one request that makes the post real. If its answer is lost, the
    *  engine calls settle() before anything could be sent again. */
   commit<T>(go: () => Promise<T>): Promise<T>;
@@ -22,8 +24,9 @@ export interface Job extends Ctx {
   address(m: MediaFile, v?: Variant): string;
 }
 export type Outcome = { done: true; remoteId: string; url?: string | null; note?: string | null } | { wait: number };
-/** what became of a request whose answer never came. absent: it certainly didn't post, so trying again is safe */
-export type Settled = Outcome | 'absent' | 'unknown';
+/** what became of a request whose answer never came. absent: it certainly didn't post, so trying
+ *  again is safe. unseen: it isn't in the account's list, which can lag, so look twice. */
+export type Settled = Outcome | 'absent' | 'unseen' | 'unknown';
 
 export interface ReadItem { remoteId: string; url: string | null; text: string; at: string; metrics: Metrics }
 export interface PlatformApi {
@@ -47,8 +50,11 @@ export interface PlatformApi {
 export const query = (base: string, q: Record<string, string>) => `${base}?${new URLSearchParams(q)}`;
 export const SEC = 1000, MIN = 60_000, DAY = 86400_000;
 export const n = (v: unknown): number | null => { const x = typeof v === 'string' && v.trim() ? Number(v) : v; return typeof x === 'number' && Number.isFinite(x) ? x : null; };
-/** did one of these come from the lost request? Same words, and not older than it */
-export function findSent<T>(list: T[], j: Job, get: (x: T) => { text: string; at: string }): T | undefined {
+/** Which of these came from the lost request? Same words, not older than it, and not another post's
+ *  receipt. Links are ignored because platforms rewrite them, so two that match can't be told apart. */
+export function findSent<T>(list: T[], j: Job, get: (x: T) => { id: string; text: string; at: string }): T | 'unseen' | 'unknown' {
   const clean = (s: string) => s.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().toLowerCase(), want = clean(j.text), since = (j.state.commit || j.startedAt) - 90 * SEC;
-  return list.find((x) => { const g = get(x); return Date.parse(g.at) >= since && clean(g.text || '') === want; });
+  if (!want) return 'unknown';
+  const hits = list.filter((x) => { const g = get(x); return Date.parse(g.at) >= since && clean(g.text || '') === want && !j.claimed(g.id); });
+  return hits.length > 1 ? 'unknown' : hits[0] ?? 'unseen';
 }

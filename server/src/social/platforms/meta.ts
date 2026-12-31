@@ -17,7 +17,7 @@ const explain: Explain = (r: Reply) => {
   if (code === 10 || (code >= 200 && code < 300)) return new SocialError('refused', `${text} Connect this account again and allow everything Margin asks for.`);
   return new SocialError('refused', text || 'Meta refused this.');
 };
-const ask = async (c: Ctx, url: string, token: string, o: { query?: Record<string, any>; form?: Record<string, any> } = {}) => good(await c.http(url, { token, ...o, timeout: 60_000 }), explain).data;
+const ask = async (c: Ctx, url: string, token: string, o: { query?: Record<string, any>; form?: Record<string, any>; timeout?: number } = {}) => good(await c.http(url, { token, timeout: 60_000, ...o }), explain).data;
 const later = (sec: unknown) => (n(sec) ? n(sec)! * 1000 : null);
 
 // --- Facebook -------------------------------------------------------------------
@@ -32,7 +32,7 @@ async function fbVideo(j: Job, id: string): Promise<{ state: 'ready' | 'error' |
 }
 async function fbDone(j: Job): Promise<Outcome> {
   const v = await fbVideo(j, j.state.video);
-  if (v.state === 'error') throw new SocialError('refused', v.why || 'Facebook couldn’t process this video.');
+  if (v.state === 'error') throw new SocialError('failed', v.why || 'Facebook couldn’t process this video.');
   if (v.state !== 'ready') return { wait: 20 * SEC };
   return { done: true, remoteId: j.state.post || j.state.video, url: (await fbLink(j, j.state.video)) || `https://www.facebook.com/${j.state.video}` };
 }
@@ -51,7 +51,7 @@ export const facebook: PlatformApi = {
     return ok.map((p): Found => ({ remoteId: String(p.id), name: p.name, handle: p.username || p.name, photo: p.picture?.data?.url || null, followers: n(p.followers_count), tokens: { access: p.access_token, expiresAt: null, scopes: ['pages_manage_posts', 'read_insights'] } }));
   },
   async publish(j) {
-    const { token, remoteId: page } = j.account, [m] = j.media, post = (path: string, form: Record<string, any>) => ask(j, `${FB}/${page}/${path}`, token, { form });
+    const { token, remoteId: page } = j.account, [m] = j.media, post = (path: string, form: Record<string, any>, timeout = 60_000) => ask(j, `${FB}/${page}/${path}`, token, { form, timeout });
     if (j.state.sent) return fbDone(j);
     if (j.format === 'story' && m.kind === 'image') {
       if (!j.state.photo) j.save({ photo: (await post('photos', { url: j.address(m), published: 'false' })).id });
@@ -70,7 +70,7 @@ export const facebook: PlatformApi = {
       return { wait: 15 * SEC };
     }
     if (m?.kind === 'video') {
-      const r = await j.commit(() => post('videos', { file_url: j.address(m), description: j.text, title: j.content.title.trim() || undefined }));
+      const r = await j.commit(() => post('videos', { file_url: j.address(m), description: j.text, title: j.content.title.trim() || undefined }, 10 * MIN));
       j.save({ sent: true, video: String(r.id) });
       return { wait: 20 * SEC };
     }
@@ -93,11 +93,16 @@ export const facebook: PlatformApi = {
       j.save({ sent: true });
       return { wait: 5 * SEC };
     }
-    if (!j.text) return 'unknown'; // nothing to recognise it by
     const video = j.media[0]?.kind === 'video';
+    if (j.format === 'story') { // stories have their own list and no words: only one that's new and unclaimed counts
+      const d = await ask(j, `${FB}/${j.account.remoteId}/stories`, j.account.token, { query: { fields: 'post_id,creation_time,url' } }), at = (x: any) => (Number(x.creation_time) ? Number(x.creation_time) * 1000 : Date.parse(x.creation_time)), l = (d.data || []).filter((x: any) => at(x) >= j.state.commit - 90 * SEC && !j.claimed(String(x.post_id)));
+      return l.length === 1 ? { done: true, remoteId: String(l[0].post_id), url: l[0].url || null } : 'unknown';
+    }
     const d = await ask(j, `${FB}/${j.account.remoteId}/${video ? 'videos' : 'published_posts'}`, j.account.token, { query: { fields: `id,${video ? 'description' : 'message'},created_time,permalink_url`, limit: 15 } });
-    const hit = findSent<any>(d.data || [], j, (x) => ({ text: x.message || x.description || '', at: x.created_time }));
-    return hit ? { done: true, remoteId: String(hit.id), url: hit.permalink_url?.startsWith('http') ? hit.permalink_url : `https://www.facebook.com${hit.permalink_url || `/${hit.id}`}` } : 'absent';
+    const hit = findSent<any>(d.data || [], j, (x) => ({ id: String(x.id), text: x.message || x.description || '', at: x.created_time }));
+    if (hit === 'unseen') return video ? 'unknown' : 'unseen'; // a new video can take long to be listed
+    if (hit === 'unknown') return hit;
+    return { done: true, remoteId: String(hit.id), url: hit.permalink_url?.startsWith('http') ? hit.permalink_url : `https://www.facebook.com${hit.permalink_url || `/${hit.id}`}` };
   },
   canStats: () => true,
   async stats(c, a) {
@@ -143,8 +148,8 @@ async function settleContainer(j: Job, f: Flavour, list: string, text: string): 
   if (!id) return 'absent';
   if ((await containerState(j, f, id)) !== 'PUBLISHED') return 'absent';
   const d = await ask(j, `${f.base}/me/${list}`, j.account.token, { query: { fields: `id,${text},timestamp,permalink`, limit: 10 } });
-  const hit = findSent<any>(d.data || [], j, (x) => ({ text: x[text] || '', at: x.timestamp }));
-  return { done: true, remoteId: String(hit?.id || id), url: hit?.permalink || null };
+  const hit = findSent<any>(d.data || [], j, (x) => ({ id: String(x.id), text: x[text] || '', at: x.timestamp })), sure = typeof hit === 'object' ? hit : null; // it is out; this only finds its address
+  return { done: true, remoteId: String(sure?.id || id), url: sure?.permalink || null };
 }
 
 // --- Instagram --------------------------------------------------------------------

@@ -31,7 +31,7 @@ export function socialTools(server: McpServer, social: Social, user: User, baseU
       `Last ${days} days: ${t.posts} posts, ${t.views ?? 'unknown'} views, ${t.engagement ?? 'unknown'} likes, comments, shares and saves.`,
       `Followers:\n${d.accounts.map((x) => { const g = growth(d.followers, x.id, from, today); return `- ${x.name} on ${platformName(x.platform)}: ${g ? `${g.now}${g.change != null ? ` (${g.change >= 0 ? '+' : ''}${g.change} since ${g.since})` : ''}` : 'unknown'}`; }).join('\n')}`,
       `Best posts:\n${topItems(items, 8).map(({ item, lift }) => `- ${item.text.replace(/\s+/g, ' ').slice(0, 120) || '(no caption)'} · ${platformName(item.platform)} · ${audience(item.metrics) ?? '?'} views, ${engagement(item.metrics) ?? '?'} engagement${lift ? ` · ${lift.toFixed(1)}x usual` : ''}`).join('\n')}`,
-      `Good times: ${times.ideas.map((x) => `${describeSlot(x)} (${x.posts} posts)`).join('; ') || `not enough data yet (${times.from} usable posts)`}`,
+      `Good times: ${times.ideas.map((x) => `${describeSlot(x)} (${x.posts} posts)`).join('; ') || `none stands out yet (${times.from} usable posts)`}`,
       `Hashtags: ${bestTags(d.items).map((x) => `${x.tag} (${x.lift.toFixed(1)}x, ${x.posts} posts)`).join(', ') || 'not enough data yet'}`,
       `Ideas:\n${contentIdeas(d.items, d.accounts, today, user.tz).map((x) => `- ${x.text} (${x.why})`).join('\n') || '- none yet'}`,
     ].join('\n\n'));

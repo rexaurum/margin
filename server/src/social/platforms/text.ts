@@ -57,9 +57,8 @@ export const x: PlatformApi = {
   },
   async settle(j) {
     const d = await xCall(j, `/users/${j.account.remoteId}/tweets`, j.account.token, { query: { max_results: 5, 'tweet.fields': 'created_at' } });
-    if (!j.text) return 'unknown';
-    const hit = findSent<any>(d.data || [], j, (t) => ({ text: String(t.text).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'), at: t.created_at }));
-    return hit ? { done: true, remoteId: String(hit.id), url: `https://x.com/${j.account.handle}/status/${hit.id}` } : 'absent';
+    const hit = findSent<any>(d.data || [], j, (t) => ({ id: String(t.id), text: String(t.text).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'), at: t.created_at }));
+    return hit === 'unseen' || hit === 'unknown' ? hit : { done: true, remoteId: String(hit.id), url: `https://x.com/${j.account.handle}/status/${hit.id}` };
   },
   canStats: () => true,
   async stats(c, a) {
@@ -96,7 +95,7 @@ const etag = (v: string | null) => (v || '').replace(/^W\//, '').replace(/^"|"$/
 const liUrl = (urn: string) => `https://www.linkedin.com/feed/update/${urn}/`;
 export const linkedin: PlatformApi = {
   platform: 'linkedin',
-  authorize: ({ app, redirect, state }) => query('https://www.linkedin.com/oauth/v2/authorization', { response_type: 'code', client_id: app.id, redirect_uri: redirect, state, scope: app.options.pages ? 'w_member_social w_organization_social r_organization_social rw_organization_admin r_member_postAnalytics' : 'openid profile w_member_social' }),
+  authorize: ({ app, redirect, state }) => query('https://www.linkedin.com/oauth/v2/authorization', { response_type: 'code', client_id: app.id, redirect_uri: redirect, state, scope: app.options.pages ? 'w_member_social w_organization_social r_organization_social rw_organization_admin' : 'openid profile w_member_social' }),
   async exchange(c, { app, redirect, code }) {
     const d = good(await c.http('https://www.linkedin.com/oauth/v2/accessToken', { form: { grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: app.id, client_secret: app.secret } })).data;
     const tokens: Tokens = { access: d.access_token, refresh: d.refresh_token || null, expiresAt: c.now() + (n(d.expires_in) || 60 * 86400) * 1000, refreshExpiresAt: n(d.refresh_token_expires_in) ? c.now() + n(d.refresh_token_expires_in)! * 1000 : null, scopes: String(d.scope || '').split(/[ ,]+/).filter(Boolean) };
@@ -151,17 +150,19 @@ export const linkedin: PlatformApi = {
     // a person's own posts can't be read back, but a page's can
     if (!j.account.scopes.includes('r_organization_social') || !j.account.remoteId.includes(':organization:')) return 'unknown';
     const d = (await li(j, `/posts?q=author&author=${encodeURIComponent(j.account.remoteId)}&count=10&sortBy=CREATED`, j.account.token, { headers: { 'X-RestLi-Method': 'FINDER' } })).data;
-    const want = littleText(j.text), hit = (d.elements || []).find((p: any) => p.commentary === want && Number(p.createdAt) >= (j.state.commit || j.startedAt) - 90 * SEC);
-    return hit ? { done: true, remoteId: hit.id, url: liUrl(hit.id) } : 'absent';
+    const want = littleText(j.text), hit = (d.elements || []).find((p: any) => p.commentary === want && !j.claimed(p.id) && Number(p.createdAt) >= (j.state.commit || j.startedAt) - 90 * SEC);
+    return hit ? { done: true, remoteId: hit.id, url: liUrl(hit.id) } : 'unseen';
   },
-  canStats: (s) => s.includes('r_member_postAnalytics'),
+  canStats: (s) => s.includes('rw_organization_admin'), // a person's own numbers aren't available to small apps
   async stats(c, a, sent) {
-    const items = [];
-    for (const p of sent.slice(0, 4)) { // LinkedIn allows about 100 of these calls a day while an app is new
-      const kind = p.remoteId.includes('ugcPost') ? 'ugc' : 'share', get = async (q: string) => n((await li(c, `/memberCreatorPostAnalytics?q=entity&entity=(${kind}:${encodeURIComponent(p.remoteId)})&queryType=${q}&aggregation=TOTAL`, a.token)).data.elements?.[0]?.count);
-      items.push({ ...p, metrics: { impressions: await get('IMPRESSION'), likes: await get('REACTION'), comments: await get('COMMENT'), shares: await get('RESHARE') } });
+    const org = encodeURIComponent(a.remoteId), size = (await li(c, `/networkSizes/${org}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`, a.token)).data, items = [];
+    for (const kind of ['share', 'ugcPost'] as const) { // two calls cover everything sent lately
+      const mine = sent.filter((p) => p.remoteId.startsWith(`urn:li:${kind}:`));
+      if (!mine.length) continue;
+      const d = (await li(c, `/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${org}&${kind}s=List(${mine.map((p) => encodeURIComponent(p.remoteId)).join(',')})`, a.token)).data;
+      for (const p of mine) { const t = (d.elements || []).find((e: any) => e[kind] === p.remoteId)?.totalShareStatistics; if (t) items.push({ ...p, metrics: { impressions: n(t.impressionCount), reach: n(t.uniqueImpressionsCount), likes: n(t.likeCount), comments: n(t.commentCount), shares: n(t.shareCount) } }); }
     }
-    return { followers: null, items };
+    return { followers: n(size?.firstDegreeSize), items };
   },
 };
 

@@ -5,7 +5,7 @@ import {
   type PerAccount, type Platform, type SocialAccount, type SocialContent, type SocialFormat, type SocialItem, type SocialMedia, type SocialPost,
 } from '@margin/shared';
 import { settings, toast, useData } from '../../data/store';
-import { studio, type LibraryItem, type SaveWhen, type StudioData } from '../../data/social';
+import { studio, unsaved, type LibraryItem, type SaveWhen, type StudioData } from '../../data/social';
 import { I } from '../../ui/icons';
 import { Menu } from '../../ui/Menu';
 import { Badge, byBrand, FilePick, Gate, mbs, newId, plural, say, Sheet, Thumb, useUploads, when, zone, zones } from './common';
@@ -24,8 +24,7 @@ export function StudioPostPage() {
 }
 
 export interface Form { content: SocialContent; date: string; time: string; tz: string }
-/** work in progress, so leaving the page and coming back loses nothing */
-const unsaved = new Map<string, { form: Form; id: string; seen: string | null }>();
+interface Kept { form: Form; id: string; seen: string | null; timed: boolean }
 const FORMAT: Record<SocialFormat, string> = { post: 'Post', reel: 'Reel', story: 'Story' };
 export const contentOf = (p: SocialPost): SocialContent => { const e = emptySocial(); return Object.fromEntries(Object.keys(e).map((k) => [k, (p as unknown as Record<string, unknown>)[k]])) as unknown as SocialContent; };
 export const lastZone = { get: () => localStorage.getItem('margin.studioZone') || settings.tz, set: (z: string) => localStorage.setItem('margin.studioZone', z) };
@@ -33,8 +32,8 @@ export const lastZone = { get: () => localStorage.getItem('margin.studioZone') |
 /** which accounts, grouped by brand */
 export function AccountPicker({ d, chosen, onChange }: { d: StudioData; chosen: string[]; onChange: (ids: string[]) => void }) {
   if (!d.accounts.length) return <p className="muted">No accounts yet. <Link to="/studio/accounts">Connect one</Link>. You can write and save a draft meanwhile.</p>;
-  const groups = byBrand(d.accounts, d.brands);
-  return <>{groups.map(({ brand, accounts }) => {
+  const groups = byBrand(d.accounts, d.brands), gone = chosen.filter((x) => !d.accounts.some((a) => a.id === x));
+  return <>{gone.length > 0 && <div className="notice row">{gone.length === 1 ? 'An account on this was disconnected.' : `${gone.length} accounts on this were disconnected.`} <button type="button" className="btn" onClick={() => onChange(chosen.filter((x) => !gone.includes(x)))}>Take {gone.length === 1 ? 'it' : 'them'} off</button></div>}{groups.map(({ brand, accounts }) => {
     const ids = accounts.filter((a) => a.status === 'ok' && !a.paused).map((a) => a.id), every = ids.length > 0 && ids.every((x) => chosen.includes(x));
     return (
       <fieldset key={brand?.id || '-'} className="pub-brand"><legend>{brand?.name || (groups.length > 1 ? 'Other accounts' : 'Your accounts')}</legend>
@@ -74,10 +73,9 @@ function useInsightItems(on: boolean) { const [items, set] = useState<SocialItem
 
 function Composer({ post, d }: { post?: SocialPost; d: StudioData }) {
   const nav = useNavigate(), [params] = useSearchParams(), { notes, tasks } = useData();
-  const from = `${params.get('note') || ''}|${params.get('task') || ''}|${params.get('template') || ''}`, slot = post?.id || `new${from}`, kept = unsaved.get(slot);
+  const from = `${params.get('note') || ''}|${params.get('task') || ''}|${params.get('template') || ''}`, slot = post?.id || `new${from}`, kept = unsaved.get(slot) as Kept | undefined;
   const [id] = useState(() => kept?.id || post?.id || newId());
-  const [form, setForm] = useState<Form>(() => {
-    if (kept) return kept.form;
+  const fresh = (): Form => {
     const tz = post?.tz || lastZone.get(), asked = params.get('date'), day = asked && isValidDate(asked) ? asked : addDays(todayIn(tz), 1);
     if (post) return { content: contentOf(post), tz, ...(post.scheduledAt ? instantToLocal(Date.parse(post.scheduledAt), tz) : { date: day, time: '18:00' }) };
     let content = d.templates.find((t) => t.id === params.get('template'))?.content || emptySocial();
@@ -85,16 +83,23 @@ function Composer({ post, d }: { post?: SocialPost; d: StudioData }) {
     if (n) content = { ...content, text: noteText(n).trim(), title: n.title.slice(0, 100), tags: n.tags.map((x) => '#' + x).join(' '), source: { kind: 'note', id: n.id, title: n.title || 'Untitled note' } };
     if (t) content = { ...content, text: [plainText(t.title), t.description].filter(Boolean).join('\n\n'), source: { kind: 'task', id: t.id, title: t.title } };
     return { content, date: day, time: '18:00', tz };
-  });
+  };
+  const [form, setForm] = useState<Form>(() => kept?.form || fresh());
+  /** the person chose this time, so a draft keeps it as a plan */
+  const [timed, setTimed] = useState(() => kept?.timed ?? (!!post?.scheduledAt || !!params.get('date')));
   const seen = useRef<string | null>(kept ? kept.seen : post?.updatedAt ?? null);
   const [dirty, setDirty] = useState(!!kept || (!post && from !== '||')), [busy, setBusy] = useState(false), [tried, setTried] = useState(false), [fault, setFault] = useState(''), [help, setHelp] = useState(false), [naming, setNaming] = useState<string | null>(null), [thumbs, setThumbs] = useState(false), [showing, setShowing] = useState<string | null>(null);
   const c = form.content;
-  const change = (f: Partial<Form>) => { setForm((x) => ({ ...x, ...f })); setDirty(true); setFault(''); };
+  const change = (f: Partial<Form>) => { setForm((x) => ({ ...x, ...f })); setTimed(true); setDirty(true); setFault(''); };
+  // changed elsewhere (another device, the calendar, an assistant) while this was open
+  const stale = !!post && !busy && seen.current !== post.updatedAt;
+  const latest = () => { seen.current = post!.updatedAt; setForm(fresh()); setTimed(!!post!.scheduledAt); setDirty(false); setFault(''); };
+  useEffect(() => { if (stale && !dirty) latest(); }, [post?.updatedAt, dirty]);
   const edit = (f: Partial<SocialContent> | ((c: SocialContent) => Partial<SocialContent>)) => { setForm((x) => ({ ...x, content: { ...x.content, ...(typeof f === 'function' ? f(x.content) : f) } })); setDirty(true); setFault(''); };
   const per = (a: string, f: PerAccount) => edit((x) => { const next = { ...x.per[a], ...f }; for (const k of Object.keys(next) as (keyof PerAccount)[]) if (next[k] === undefined) delete next[k]; return { per: { ...x.per, [a]: next } }; });
   const uploads = useUploads((m) => edit((x) => ({ media: [...x.media, m.id] })));
 
-  useEffect(() => { if (dirty) unsaved.set(slot, { form, id, seen: seen.current }); else unsaved.delete(slot); }, [form, dirty]);
+  useEffect(() => { if (dirty) unsaved.set(slot, { form, id, seen: seen.current, timed } satisfies Kept); else unsaved.delete(slot); }, [form, dirty, timed]);
   useEffect(() => { if (!dirty) return; const w = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener('beforeunload', w); return () => window.removeEventListener('beforeunload', w); }, [dirty]);
 
   const chosen = c.accounts.map((x) => d.accounts.find((a) => a.id === x)).filter((a): a is SocialAccount => !!a), on = (p: Platform) => chosen.some((a) => a.platform === p);
@@ -110,10 +115,10 @@ function Composer({ post, d }: { post?: SocialPost; d: StudioData }) {
     if (kind === 'now' && !confirm(`Post to ${plural(c.accounts.length, 'account')} right now? This can’t be undone from Margin.`)) return;
     setBusy(true); setFault('');
     try {
-      const w: SaveWhen = kind === 'at' ? { kind, at: new Date(instant()).toISOString() } : kind === 'now' ? { kind } : { kind, at: post?.status === 'draft' && post.scheduledAt && valid ? new Date(instant()).toISOString() : null };
+      const w: SaveWhen = kind === 'at' ? { kind, at: new Date(instant()).toISOString() } : kind === 'now' ? { kind } : { kind, at: timed && valid && instant() > Date.now() && post?.status !== 'scheduled' ? new Date(instant()).toISOString() : null };
       const p = await studio.save(id, c, w, form.tz, seen.current);
       lastZone.set(form.tz); unsaved.delete(slot); setDirty(false);
-      toast(p.status === 'scheduled' && kind === 'at' ? `Scheduled for ${when(p.scheduledAt!)}` : kind === 'draft' ? 'Draft saved' : 'Posting now');
+      toast(p.status === 'scheduled' && kind === 'at' ? `Scheduled for ${when(p.scheduledAt!)}` : kind === 'draft' ? (p.scheduledAt ? `Draft saved, planned for ${when(p.scheduledAt)}` : 'Draft saved') : 'Posting now');
       nav(kind === 'now' ? `/studio/${p.id}` : '/studio');
     } catch (e) { setFault((e as Error).message); } finally { setBusy(false); }
   };
@@ -127,7 +132,8 @@ function Composer({ post, d }: { post?: SocialPost; d: StudioData }) {
   return (
     <div className="page st-page">
       <header className="page-head"><Link className="icon-btn" to="/studio" aria-label="All posts"><I.back /></Link><h1>{scheduled ? 'Scheduled post' : post ? 'Draft' : 'New post'}</h1><span className="spacer" />
-        <Menu label="Post options"><button onClick={() => setNaming('')}>Save as a template</button>{post && <button onClick={() => studio.duplicate(id).then((p) => { toast('Copied to a new draft'); nav(`/studio/${p.id}`); }, say)}>Duplicate</button>}{post && !dirty && <button onClick={() => nav(`/studio/repeat/new?from=${id}`)}>Make it repeat</button>}{(post || dirty) && <button className="danger" onClick={remove}>{post ? 'Delete' : 'Discard'}</button>}</Menu></header>
+        <Menu label="Post options"><button onClick={() => setNaming('')}>Save as a template</button>{post && <button onClick={() => studio.duplicate(id).then((p) => { toast('Copied to a new draft'); nav(`/studio/${p.id}`); }, say)}>Duplicate</button>}{post && !dirty && <button onClick={() => nav(`/studio/repeat/new?from=${id}`)}>Make it repeat</button>}{post && dirty && <button onClick={latest}>Discard changes</button>}{(post || dirty) && <button className="danger" onClick={remove}>{post ? 'Delete' : 'Discard'}</button>}</Menu></header>
+      {stale && dirty && <div className="notice row" role="alert"><span>This post was changed somewhere else since you started editing.</span> <button className="btn" onClick={latest}>Use the latest</button> <button className="btn" onClick={() => { seen.current = post!.updatedAt; setFault(''); setForm({ ...form }); }}>Keep mine</button></div>}
       {post?.status === 'missed' && <div className="notice" role="alert">The server was off at {post.scheduledAt && when(post.scheduledAt)}, so this didn’t go out. Choose a new time, or post it now.</div>}
       {post?.by === 'assistant' && <div className="notice info">Your assistant drafted this. Nothing goes out until you schedule or post it.</div>}
       {c.source && <p className="small muted">From your {c.source.kind} <Link to={c.source.kind === 'note' ? `/notes/${c.source.id}` : `/?task=${c.source.id}`}>{c.source.title || 'Untitled'}</Link></p>}

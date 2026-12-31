@@ -37,7 +37,9 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
   const get = (uid: string, id: string) => db.prepare('SELECT * FROM social_media WHERE id=? AND user_id=?').get(id, uid) as Row | undefined;
   const used = () => { try { return fs.readdirSync(o.dir).reduce((n, f) => n + size(path.join(o.dir, f)), 0); } catch { return 0; } };
   const free = o.free || (() => { const s = fs.statfsSync(o.dir); return s.bavail * s.bsize; });
-  const promised = () => (db.prepare('SELECT id, size FROM social_media WHERE ready=0 AND gone=0').all() as Row[]).reduce((n, r) => n + Math.max(0, r.size - size(file(r.id))), 0);
+  /** room kept for uploads that are still moving; one left alone for half an hour gives it back */
+  const moving = (r: Row) => { let at = Date.parse(r.created_at); try { at = Math.max(at, fs.statSync(file(r.id)).mtimeMs); } catch { /* nothing has arrived */ } return o.now() - at < 30 * 60_000; };
+  const promised = () => (db.prepare('SELECT * FROM social_media WHERE ready=0 AND gone=0').all() as Row[]).filter(moving).reduce((n, r) => n + Math.max(0, r.size - size(file(r.id))), 0);
   const space = () => { fs.mkdirSync(o.dir, { recursive: true }); const u = used(), p = promised(); return { used: u, limit: o.limitMb * MB, left: Math.max(0, Math.min(o.limitMb * MB - u - p, free() - RESERVE - p)) }; };
 
   const link = (id: string, v: Variant, until: number) => { const b = `${id}.${v || '-'}.${until.toString(36)}`; return `${b}.${o.vault.sign(b)}`; };
@@ -57,7 +59,7 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
     const now = o.now();
     for (const r of db.prepare('SELECT * FROM social_media WHERE gone=0 AND keep=0').all() as Row[]) {
       const age = now - Date.parse(r.created_at);
-      if (!r.ready) { if (age > 2 * DAY) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); n++; } continue; }
+      if (!r.ready) { if (age > 6 * 3600_000 && !moving(r)) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); n++; } continue; }
       if (age < 7 * DAY || inUse(r.id)) continue;
       const last = db.prepare(`SELECT MAX(d.finished_at) AS at, MAX(p.status<>'posted') AS bad FROM social_posts p JOIN social_deliveries d ON d.post_id=p.id WHERE instr(p.data, ?)`).get(r.id) as { at: number | null; bad: number | null };
       if (last.at && now - last.at < (last.bad ? 14 : 7) * DAY) continue;
@@ -96,7 +98,10 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
     req.on('data', (c: Buffer) => { n += c.length; if (n > r.size) { over = true; req.unpipe(out); out.end(); req.resume(); } });
     req.on('aborted', () => out.end());
     out.on('error', () => finish(507, { error: 'The server couldn’t store this. Its disk may be full.' }));
-    out.on('close', () => {
+    // these run outside the request, where an error would take the whole server down
+    out.on('close', () => { try { closed(); } catch (e) { console.error('[margin] social upload failed', (e as Error).message); finish(500, { error: 'The server couldn’t store this. Try again.' }); } });
+    const closed = () => {
+      if (!get(uid(req), r.id)) { erase(r.id, true); return finish(404, { error: 'Start this upload again.' }); } // cancelled meanwhile
       const got = size(file(r.id));
       if (over || got > r.size) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); return finish(400, { error: 'The file changed while it was uploading. Start again.' }); }
       if (got === r.size) {
@@ -107,7 +112,7 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
         db.prepare('UPDATE social_media SET ready=1, mime=? WHERE id=?').run(real, r.id);
       }
       finish(200, view(get(uid(req), r.id)!));
-    });
+    };
     req.pipe(out);
   });
   router.put('/:id/variant/:v', (req, res) => {
@@ -118,8 +123,12 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
     req.on('end', () => {
       const b = Buffer.concat(parts);
       if (n > MB || sniff(b) !== 'image/jpeg') return res.status(400).json({ error: 'That preview couldn’t be used.' });
-      fs.mkdirSync(o.dir, { recursive: true }); fs.writeFileSync(file(r.id, v), b);
-      res.json(view(get(uid(req), r.id)!));
+      try {
+        const now = get(uid(req), r.id);
+        if (!now) return res.status(404).json({ error: 'Not found' });
+        fs.mkdirSync(o.dir, { recursive: true }); fs.writeFileSync(file(r.id, v), b);
+        res.json(view(now));
+      } catch (e) { console.error('[margin] social preview failed', (e as Error).message); res.status(507).json({ error: 'The server couldn’t store this.' }); }
     });
   });
   router.patch('/:id', json, (req, res) => {

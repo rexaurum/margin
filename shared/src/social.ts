@@ -18,7 +18,7 @@ export type SocialFormat = 'post' | 'reel' | 'story';
 export interface PlatformSpec {
   name: string; short: string;
   /** longest caption, counted the way the platform counts */
-  text: number; count: 'chars' | 'x' | 'graphemes';
+  text: number; count: 'chars' | 'x' | 'graphemes' | 'threads';
   /** how many pictures one post can hold (0: none) */
   images: number; video: boolean; mixed: boolean; needsMedia: boolean;
   /** megabytes */
@@ -39,11 +39,11 @@ const MIN = 60;
 export const PLATFORM: Record<Platform, PlatformSpec> = {
   facebook: { name: 'Facebook', short: 'FB', text: 63_206, count: 'chars', images: 10, video: true, mixed: false, needsMedia: false, imageMb: 10, videoMb: 2048, videoSec: [1, 240 * MIN], formats: ['post', 'reel', 'story'], tags: null, daily: 30, link: 'card', fold: 477 },
   instagram: { name: 'Instagram', short: 'IG', text: 2200, count: 'chars', images: 10, video: true, mixed: true, needsMedia: true, imageMb: 8, videoMb: 300, videoSec: [3, 15 * MIN], formats: ['post', 'reel', 'story'], tags: 30, daily: 50, link: 'none', fold: 125 },
-  threads: { name: 'Threads', short: 'TH', text: 500, count: 'chars', images: 20, video: true, mixed: true, needsMedia: false, imageMb: 8, videoMb: 1024, videoSec: [1, 5 * MIN], formats: ['post'], tags: null, daily: 250, link: 'card', fold: 500 },
+  threads: { name: 'Threads', short: 'TH', text: 500, count: 'threads', images: 20, video: true, mixed: true, needsMedia: false, imageMb: 8, videoMb: 1024, videoSec: [1, 5 * MIN], formats: ['post'], tags: null, daily: 250, link: 'card', fold: 500 },
   youtube: { name: 'YouTube', short: 'YT', text: 5000, count: 'chars', images: 0, video: true, mixed: false, needsMedia: true, imageMb: 2, videoMb: 262_144, videoSec: [1, 12 * 60 * MIN], formats: ['post'], tags: 60, daily: 50, link: 'text', fold: 100 },
   tiktok: { name: 'TikTok', short: 'TT', text: 2200, count: 'chars', images: 0, video: true, mixed: false, needsMedia: true, imageMb: 20, videoMb: 4096, videoSec: [3, 10 * MIN], formats: ['post'], tags: null, daily: 15, link: 'none', fold: 90 },
   linkedin: { name: 'LinkedIn', short: 'IN', text: 3000, count: 'chars', images: 20, video: true, mixed: false, needsMedia: false, imageMb: 8, videoMb: 500, videoSec: [3, 30 * MIN], formats: ['post'], tags: null, daily: 100, link: 'card', fold: 210 },
-  x: { name: 'X', short: 'X', text: 280, count: 'x', images: 4, video: true, mixed: true, needsMedia: false, imageMb: 5, videoMb: 512, videoSec: [0.5, 140], formats: ['post'], tags: null, daily: 100, link: 'text', fold: 280 },
+  x: { name: 'X', short: 'X', text: 280, count: 'x', images: 4, video: true, mixed: false, needsMedia: false, imageMb: 5, videoMb: 512, videoSec: [0.5, 140], formats: ['post'], tags: null, daily: 100, link: 'text', fold: 280 },
   pinterest: { name: 'Pinterest', short: 'PI', text: 800, count: 'chars', images: 5, video: true, mixed: false, needsMedia: true, imageMb: 20, videoMb: 2048, videoSec: [4, 15 * MIN], formats: ['post'], tags: null, daily: 100, link: 'card', fold: 50 },
   bluesky: { name: 'Bluesky', short: 'BS', text: 300, count: 'graphemes', images: 4, video: true, mixed: false, needsMedia: false, imageMb: 1, videoMb: 100, videoSec: [1, 3 * MIN], formats: ['post'], tags: null, daily: 100, link: 'card', fold: 300 },
 };
@@ -135,7 +135,9 @@ export function xLength(s: string): number {
   for (const g of graphemes(s.replace(URL_RE, ''))) n += /\p{Extended_Pictographic}/u.test(g) && g.codePointAt(0)! > 255 ? 2 : [...g].reduce((m, c) => m + (light(c.codePointAt(0)!) ? 1 : 2), 0);
   return n;
 }
-export const textLength = (p: Platform, s: string) => (PLATFORM[p].count === 'x' ? xLength(s) : PLATFORM[p].count === 'graphemes' ? graphemes(s).length : [...s].length);
+/** Threads counts an emoji as its bytes */
+const threadsLength = (s: string) => graphemes(s).reduce((n, g) => n + (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g) && g.codePointAt(0)! > 255 ? new TextEncoder().encode(g).length : [...g].length), 0);
+export const textLength = (p: Platform, s: string) => (PLATFORM[p].count === 'x' ? xLength(s) : PLATFORM[p].count === 'threads' ? threadsLength(s) : PLATFORM[p].count === 'graphemes' ? graphemes(s).length : [...s].length);
 
 /** "travel, #Beach day" → ["#travel", "#Beach", "#day"], each once */
 export function parseTags(s: string): string[] {
@@ -214,6 +216,7 @@ export function socialProblems(c: SocialContent, accounts: SocialAccount[], libr
     if (format === 'story') {
       if (media.length !== 1) add(id, `A ${spec.name} story is one picture or one video.`);
       if (media[0]?.kind === 'video' && (media[0].duration ?? 0) > 60.5) add(id, `A ${spec.name} story video can be up to 60 seconds.`);
+      if (a.platform === 'instagram' && media[0]?.kind === 'video' && mb(media[0].size) > 100) add(id, 'An Instagram story video can be up to 100 MB.');
       if (text) add(id, `${spec.name} stories don’t show a caption.`, true);
     }
     if (format === 'reel') {
@@ -226,6 +229,7 @@ export function socialProblems(c: SocialContent, accounts: SocialAccount[], libr
     }
     const nTags = hashtagsIn(text).length;
     if (spec.tags != null && nTags > spec.tags) add(id, `${spec.name} allows ${spec.tags} hashtags; this has ${nTags}.`);
+    if (a.platform === 'linkedin' && videos.some((m) => m.mime === 'video/quicktime')) add(id, 'LinkedIn takes MP4 videos, not MOV.');
     if (a.platform === 'threads' && nTags > 1) add(id, 'Threads turns only one hashtag into a topic.', true);
     if (c.link.trim() && spec.link === 'none') add(id, `Links can’t be tapped in ${spec.name} captions, so it’s left out there.`, true);
     if (a.platform === 'youtube') {

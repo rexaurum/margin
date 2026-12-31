@@ -25,7 +25,10 @@ const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
 /** later than this, a post might no longer make sense, so a person decides */
 export const LATE_MS = 3 * HOUR;
 const BACKOFF = [1 * MIN, 5 * MIN, 15 * MIN, 45 * MIN, 2 * HOUR];
-const AT_ONCE = 2; // the free machine has 256 MB
+/** the free machine has 256 MB. Uploads are the heavy part; a long one mustn't hold up the rest. */
+const AT_ONCE = 4, UPLOADS = 2;
+/** a post that has waited this long (limits, trouble) asks instead of turning up a day late */
+const TOO_LONG = 26 * HOUR;
 const AHEAD_DAYS = 14;
 
 export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis: Record<Platform, PlatformApi>; now: () => number; log: Log; notify: (uid: string, ok: boolean, n: { title: string; body: string; tag: string; url: string }) => void }) {
@@ -70,8 +73,8 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
       .run({ id, uid, data: JSON.stringify(tidied), status: when.kind === 'draft' ? 'draft' : 'scheduled', at, tz, by, stamp });
     return view(post(uid, id)!);
   }
-  function saveMany(uid: string, items: { id: string; content: SocialContent; at: string | null }[], tz: string): number {
-    db.transaction(() => items.forEach((x, i) => { try { save(uid, x.id, x.content, x.at ? { kind: 'at', at: x.at } : { kind: 'draft' }, tz, null); } catch (e) { throw e instanceof Refuse ? new Refuse(e.status, `Post ${i + 1}: ${e.message}`) : e; } }))();
+  function saveMany(uid: string, items: { id: string; content: SocialContent; at: string | null; draft?: boolean }[], tz: string): number {
+    db.transaction(() => items.forEach((x, i) => { try { save(uid, x.id, x.content, x.at && !x.draft ? { kind: 'at', at: x.at } : { kind: 'draft', at: x.at }, tz, null); } catch (e) { throw e instanceof Refuse ? new Refuse(e.status, `Post ${i + 1}: ${e.message}`) : e; } }))();
     return items.length;
   }
   /** a new time, nothing else */
@@ -92,7 +95,8 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
     const r = post(uid, id);
     if (!r) return;
     if (r.status === 'publishing') throw new Refuse(409, 'This post is going out right now. Stop it first.');
-    if (r.series_id && r.status === 'scheduled') { const s = db.prepare('SELECT data FROM social_series WHERE id=?').get(r.series_id) as { data: string } | undefined; if (s) { const x = JSON.parse(s.data); db.prepare('UPDATE social_series SET data=? WHERE id=?').run(JSON.stringify({ ...x, skips: [...(x.skips || []), id].slice(-60) }), r.series_id); } }
+    if (r.series_id) { // so changing the series doesn't bring it back
+      const s = db.prepare('SELECT data FROM social_series WHERE id=?').get(r.series_id) as { data: string } | undefined; if (s) { const x = JSON.parse(s.data); db.prepare('UPDATE social_series SET data=? WHERE id=?').run(JSON.stringify({ ...x, skips: [...(x.skips || []), id].slice(-60) }), r.series_id); } }
     db.prepare('DELETE FROM social_posts WHERE id=?').run(id);
   }
   function duplicate(uid: string, id: string): SocialPost {
@@ -105,14 +109,14 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
   interface SeriesRow { id: string; user_id: string; data: string; active: number; made_to: string | null; updated_at: string }
   const viewSeries = (r: SeriesRow): SocialSeries => { const { skips: _, ...x } = JSON.parse(r.data); return { ...x, content: content({ data: JSON.stringify(x.content) }), id: r.id, active: !!r.active, updatedAt: r.updated_at }; };
   const series = (uid: string) => (db.prepare('SELECT * FROM social_series WHERE user_id=? ORDER BY updated_at DESC').all(uid) as SeriesRow[]).map(viewSeries);
-  const clearAhead = (id: string) => db.prepare(`DELETE FROM social_posts WHERE series_id=? AND status='scheduled' AND edited=0 AND scheduled_at>?`).run(id, now() + MIN);
+  const clearAhead = (id: string, edited = false) => db.prepare(`DELETE FROM social_posts WHERE series_id=? AND status='scheduled' AND edited<=? AND scheduled_at>?`).run(id, Number(edited), now());
   function saveSeries(uid: string, id: string, s: Omit<SocialSeries, 'id' | 'updatedAt'>) {
     const old = db.prepare('SELECT * FROM social_series WHERE id=?').get(id) as SeriesRow | undefined;
     if (old && old.user_id !== uid) throw new Refuse(404, 'Not found');
     if (s.active) { const bad = [...new Set((s.variants.some((v) => v.trim()) ? s.variants.filter((v) => v.trim()) : ['']).flatMap((_, i) => blocking(problems(uid, seriesText(s, i))).map((p) => p.text)))]; if (bad.length) throw new Refuse(400, bad.join(' ')); }
     const { active, ...data } = s;
     db.transaction(() => {
-      clearAhead(id);
+      clearAhead(id, !active); // pausing stops all of them, also the ones changed by hand
       db.prepare('INSERT INTO social_series (id,user_id,data,active,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data, active=excluded.active, made_to=NULL, updated_at=excluded.updated_at')
         .run(id, uid, JSON.stringify({ ...data, content: tidy(uid, s.content, false), skips: old ? JSON.parse(old.data).skips || [] : [] }), Number(active), iso());
     })();
@@ -179,25 +183,29 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
   async function run(r: Row) {
     const p = db.prepare('SELECT * FROM social_posts WHERE id=?').get(r.post_id) as PostRow | undefined, a = accounts.row(r.account_id);
     if (!p) return;
-    if (!a) return finish(r, 'failed', { error: 'This account was disconnected.' });
     const state: Record<string, any> = JSON.parse(r.state), t0 = now(), started = r.started_at || t0;
+    /** it may already be out there, so "not posted" would be a guess, and trying again a second post */
+    const risky = () => !!(state.commit || state.sent);
+    const fail = (error: string) => (risky() ? finish(r, 'unsure', { error: `This may have gone out. ${error}` }) : finish(r, 'failed', { error }));
+    if (!a) return fail('This account was disconnected.');
     const save = (f: Record<string, any>) => { Object.assign(state, f); set(r.id, { state: JSON.stringify(state) }); };
     const wait = (ms: number, f: Partial<Row> = {}) => set(r.id, { next_at: now() + ms, ...f });
-    if (!state.commit && !state.sent) {
+    if (!risky()) {
+      if (t0 - r.next_at > LATE_MS || t0 - (state.asked || p.scheduled_at || t0) > TOO_LONG) return fail('It couldn’t go out near its time, so Margin didn’t send it. Try again if you still want it out.');
       if (a.paused) return finish(r, 'failed', { error: `${a.name} is paused in Accounts.` });
       if ((a.cooldown_until || 0) > t0) return wait(a.cooldown_until! - t0, { note: `Waiting: ${platformName(a.platform)} asked for a pause.` });
       const cap = PLATFORM[a.platform].daily, recent = db.prepare(`SELECT finished_at FROM social_deliveries WHERE account_id=? AND status='posted' AND finished_at>? ORDER BY finished_at DESC LIMIT ?`).all(a.id, t0 - DAY, cap) as { finished_at: number }[];
       if (recent.length >= cap) return wait(recent[recent.length - 1].finished_at + DAY - t0 + MIN, { note: `Waiting: ${cap} posts in a day is the limit for ${platformName(a.platform)}.` });
     }
     set(r.id, { status: 'working', started_at: started, note: null });
-    const fail = (error: string) => finish(r, 'failed', { error });
     try {
       const c = content(p), account = await accounts.use(a.id), ids = mediaFor(c, a.id), files = media.pick(p.user_id, ids);
-      if (files.length !== ids.length || files.some((m) => !m.ready)) return fail('The media for this post is no longer in the library. Add it again.');
+      if (!risky() && (files.length !== ids.length || files.some((m) => !m.ready))) return fail('The media for this post is no longer in the library. Add it again.');
       const job: Job = {
         ...accounts.ctx, account, app: accounts.app(a.platform), content: c, media: files, state, save, startedAt: started, board: perOf(c, a.id).board,
         text: captionFor(c, a), format: formatFor(c, a, files), thumbnail: c.youtube.thumbnail ? media.pick(p.user_id, [c.youtube.thumbnail]).find((m) => m.ready && m.kind === 'image') : undefined,
-        async commit(go) { save({ commit: now() }); try { return await go(); } catch (e) { if (e instanceof SocialError && e.kind !== 'lost') save({ commit: undefined }); throw e; } },
+        claimed: (id) => !!db.prepare('SELECT 1 FROM social_deliveries WHERE account_id=? AND remote_id=? AND id<>?').get(a.id, id, r.id),
+        async commit(go) { if (stopping.has(r.id)) throw new SocialError('failed', 'You stopped this before it was sent.'); save({ commit: now() }); try { return await go(); } catch (e) { if (e instanceof SocialError && e.kind !== 'lost') save({ commit: undefined }); throw e; } },
         address(m, v) { const u = media.publicAddress(m, v); if (!u) throw new SocialError('refused', `${platformName(a.platform)} fetches media from your server, so Margin needs a public https address (MARGIN_PUBLIC_URL).`); return u; },
       };
       const api = d.apis[a.platform];
@@ -205,21 +213,23 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
       if (state.commit) {
         const s: Settled = await api.settle(job);
         if (s === 'unknown') return finish(r, 'unsure', { error: `${platformName(a.platform)} didn’t confirm this, and Margin can’t check. Look at the account before sending it again.` });
-        if (s === 'absent') {
-          const age = now() - state.commit;
-          if (age < 2 * MIN) return wait(2 * MIN - age + SEC, { note: 'Checking whether it went out.' }); // it can take a moment to show up
-          save({ commit: undefined });
+        if (s === 'absent' || s === 'unseen') {
+          const age = now() - state.commit, need = s === 'unseen' && state.looked ? 6 * MIN : 2 * MIN; // it can take a moment to show up, and lists lag
+          if (age < need) return wait(need - age + SEC, { note: 'Checking whether it went out.' });
+          if (s === 'unseen' && !state.looked) { save({ looked: true }); return wait(Math.max(4 * MIN, 6 * MIN - age) + SEC, { note: 'Checking whether it went out.' }); }
+          save({ commit: undefined, looked: undefined });
         } else out = s;
       }
       out ??= await api.publish(job);
       if ('done' in out) return finish(r, 'posted', { remote_id: out.remoteId, url: out.url || null, note: out.note || null, state: '{}' });
       const since = state.waiting || now();
-      if (now() - since > 3 * HOUR) return state.sent ? finish(r, 'unsure', { error: `${platformName(a.platform)} never said whether this finished. Look at the account before sending it again.` }) : fail(`${platformName(a.platform)} never finished processing the media.`);
+      if (now() - since > 3 * HOUR) return risky() ? finish(r, 'unsure', { error: `${platformName(a.platform)} never said whether this finished. Look at the account before sending it again.` }) : fail(`${platformName(a.platform)} never finished processing the media.`);
       save({ commit: undefined, waiting: since });
       return wait(out.wait, { status: 'waiting', error: null });
     } catch (e) {
       const known = e instanceof SocialError, kind = known ? e.kind : 'lost', text = known ? e.message : 'Something went wrong in Margin.';
       if (!known) console.error('[margin] social delivery failed', (e as Error).message);
+      if (kind === 'failed') return finish(r, 'failed', { error: text }); // the platform's own word on this post
       if (kind === 'refused') return fail(text);
       if (kind === 'auth') {
         if (state.renewed) { accounts.ended(a, text); return fail(`${text} Connect it again in Accounts, then try again.`); }
@@ -241,38 +251,39 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
         return wait(Math.min(tries * MIN, 10 * MIN), { status: 'working', note: 'Checking whether it went out.' });
       }
       const n = r.attempts + 1;
-      if (n > BACKOFF.length) return finish(r, 'failed', { error: `${text} Margin tried ${n} times.`, attempts: n });
+      if (n > BACKOFF.length) return fail(`${text} Margin tried ${n} times.`);
       d.log(r.user_id, 'warn', `${a.name} on ${platformName(a.platform)}: ${text} Trying again.`, { postId: r.post_id, accountId: a.id });
       return wait(BACKOFF[n - 1], { status: state.sent ? 'waiting' : 'queued', attempts: n, note: `${text} Trying again soon.` });
     }
   }
-  const running = new Map<string, Promise<unknown>>();
-  /** start whatever is due; resolves when this round has finished */
-  async function tick(): Promise<void> {
+  const running = new Map<string, Promise<unknown>>(), uploading = new Set<string>(), stopping = new Set<string>();
+  const heavy = (r: Row) => r.status !== 'waiting' && !['facebook', 'instagram', 'threads'].includes(r.platform) && !!db.prepare(`SELECT 1 FROM social_posts p JOIN social_media m ON instr(p.data, m.id) WHERE p.id=? AND m.kind='video'`).get(r.post_id);
+  /** start whatever is due and fits; each one that ends makes room for the next */
+  function pump() {
     fire();
-    const next = () => db.prepare(`SELECT * FROM social_deliveries WHERE status IN ('queued','working','waiting') AND next_at<=? ORDER BY next_at LIMIT 40`).all(now()) as Row[];
-    const mine: Promise<unknown>[] = [], tried = new Set<string>();
-    for (;;) {
-      const r = running.size < AT_ONCE ? next().find((x) => !running.has(x.id) && !tried.has(x.id)) : undefined;
-      if (r) { tried.add(r.id); const p = run(r).catch((e) => { console.error('[margin] social delivery crashed', (e as Error).message); set(r.id, { next_at: now() + 5 * MIN }); }).finally(() => running.delete(r.id)); running.set(r.id, p); mine.push(p); continue; }
-      if (running.size && next().some((x) => !running.has(x.id) && !tried.has(x.id))) { await Promise.race(running.values()); continue; }
-      break;
+    for (const r of db.prepare(`SELECT * FROM social_deliveries WHERE status IN ('queued','working','waiting') AND next_at<=? ORDER BY next_at LIMIT 60`).all(now()) as Row[]) {
+      if (running.size >= AT_ONCE) break;
+      if (running.has(r.id)) continue;
+      const big = heavy(r);
+      if (big && uploading.size >= UPLOADS) continue;
+      if (big) uploading.add(r.id);
+      running.set(r.id, run(r).catch((e) => { console.error('[margin] social delivery crashed', (e as Error).message); set(r.id, { next_at: now() + 5 * MIN }); }).finally(() => { running.delete(r.id); uploading.delete(r.id); stopping.delete(r.id); try { pump(); } catch (e) { console.error('[margin] social queue failed', (e as Error).message); } }));
     }
-    await Promise.all(mine);
   }
-  /** after a restart, pick up what was in the middle of being sent */
-  const recover = () => db.prepare(`UPDATE social_deliveries SET next_at=? WHERE status='working'`).run(now());
+  /** the same, and wait until nothing is running (tests) */
+  async function tick(): Promise<void> { pump(); while (running.size) await Promise.race(running.values()); }
 
-  function retry(uid: string, id: string, only: string[] | null, sendAgain: boolean) {
+  /** check: look again at ones that may have gone out. sendAgain: a person has looked, and they aren't there. */
+  function retry(uid: string, id: string, only: string[] | null, sendAgain: boolean, check = false) {
     const r = post(uid, id);
     if (!r || !['partial', 'failed', 'publishing'].includes(r.status)) throw new Refuse(404, 'There’s nothing to try again.');
-    const go = parts(id).filter((p) => (!only || only.includes(p.id)) && (p.status === 'failed' || (p.status === 'unsure' && sendAgain)) && !running.has(p.id));
+    const go = parts(id).filter((p) => (!only || only.includes(p.id)) && (check ? p.status === 'unsure' : p.status === 'failed' || (p.status === 'unsure' && sendAgain)) && !running.has(p.id));
     if (!go.length) throw new Refuse(409, 'There’s nothing to try again.');
     db.transaction(() => {
-      for (const p of go) set(p.id, { status: 'queued', attempts: 0, next_at: now(), state: JSON.stringify(p.status === 'unsure' ? { again: true } : {}), error: null, note: null, started_at: null, finished_at: null });
+      for (const p of go) { const { checks: _c, renewed: _r, waiting: _w, looked: _l, ...old } = JSON.parse(p.state); set(p.id, { status: check ? 'waiting' : 'queued', attempts: 0, next_at: now(), state: JSON.stringify(check ? old : { asked: now(), ...(p.status === 'unsure' ? { again: true } : {}) }), error: null, note: null, started_at: check ? p.started_at : null, finished_at: null }); }
       db.prepare(`UPDATE social_posts SET status='publishing', updated_at=? WHERE id=?`).run(iso(), id);
     })();
-    d.log(uid, 'info', `Trying “${socialName(content(r))}” again.`, { postId: id });
+    d.log(uid, 'info', `${check ? 'Checking' : 'Trying'} “${socialName(content(r))}” again.`, { postId: id });
   }
   /** the person looked, and it's there */
   function confirmThere(uid: string, part: string, url: string | null) {
@@ -283,13 +294,20 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
     db.prepare('UPDATE social_posts SET status=?, updated_at=? WHERE id=?').run(s, iso(), r.post_id);
   }
   /** stop whatever hasn't been sent yet */
-  function stop(uid: string, id: string) {
+  function stop(uid: string, id: string): number {
     const r = post(uid, id);
     if (!r || r.status !== 'publishing') throw new Refuse(409, 'This post isn’t being sent.');
-    for (const p of parts(id)) if (!deliveryFinal(p.status) && !running.has(p.id)) { const s = JSON.parse(p.state); if (!s.commit && !s.sent) set(p.id, { status: 'failed', error: 'You stopped this before it was sent.', finished_at: now() }); }
+    let late = 0;
+    for (const p of parts(id)) if (!deliveryFinal(p.status)) {
+      const s = JSON.parse(p.state);
+      if (s.commit || s.sent) late++;
+      else if (running.has(p.id)) stopping.add(p.id); // caught just before the step that makes it real
+      else set(p.id, { status: 'failed', error: 'You stopped this before it was sent.', finished_at: now() });
+    }
     settlePost(id);
+    return late;
   }
   const nudge = (platform: Platform, match?: string) => db.prepare(`UPDATE social_deliveries SET next_at=? WHERE status='waiting' AND platform=? AND (? IS NULL OR instr(state, ?))`).run(now(), platform, match ?? null, match ?? '').changes;
-  return { list, save, saveMany, move, shift, remove, duplicate, retry, confirmThere, stop, series, saveSeries, removeSeries, makeSeries, fire, tick, recover, nudge, problems, view, post, content };
+  return { list, save, saveMany, move, shift, remove, duplicate, retry, confirmThere, stop, series, saveSeries, removeSeries, makeSeries, fire, tick, pump, nudge, problems, view, post, content };
 }
 export type Engine = ReturnType<typeof createEngine>;

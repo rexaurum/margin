@@ -1,8 +1,9 @@
 // One way to call the platforms, and one vocabulary for what can go wrong.
 
 /** auth: access has ended. rate: slow down. busy: they're having trouble, nothing was accepted.
- *  lost: no clear answer, so it may or may not have happened. refused: they said no. */
-export type ErrorKind = 'auth' | 'rate' | 'busy' | 'lost' | 'refused';
+ *  lost: no clear answer, so it may or may not have happened. refused: they said no to this request.
+ *  failed: they took the post and then reported that it won't appear. */
+export type ErrorKind = 'auth' | 'rate' | 'busy' | 'lost' | 'refused' | 'failed';
 export class SocialError extends Error {
   constructor(readonly kind: ErrorKind, message: string, readonly retryMs?: number) { super(message); }
 }

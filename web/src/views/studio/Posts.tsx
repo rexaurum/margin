@@ -5,7 +5,7 @@ import { settings, toast } from '../../data/store';
 import { studio, type StudioData } from '../../data/social';
 import { I } from '../../ui/icons';
 import { Menu } from '../../ui/Menu';
-import { Badge, Gate, platformsOf, plural, say, Sheet, STATUS, Tabs, Thumb, when, zone } from './common';
+import { Badge, Gate, platformsOf, plural, say, Sheet, stand, Tabs, Thumb, when, zone } from './common';
 
 export function StudioPage() { return <Gate>{(d) => <Posts d={d} />}</Gate>; }
 
@@ -50,7 +50,7 @@ function Posts({ d }: { d: StudioData }) {
 function Row({ p, d, picked, onPick }: { p: SocialPost; d: StudioData; picked?: boolean; onPick: () => void }) {
   const m = d.media.find((x) => x.id === p.media[0]), bad = ['failed', 'partial', 'missed'].includes(p.status), done = p.deliveries.filter((x) => x.status === 'posted').length, wait = p.deliveries.find((x) => x.note && x.status !== 'posted')?.note;
   const body = <><Thumb m={m} /><span className="grow"><span className="title">{socialName(p, m)}</span>
-    <span className="muted small">{p.scheduledAt ? `${p.status === 'draft' ? 'Planned for ' : ''}${when(p.scheduledAt)} · ` : ''}<span className={bad ? 'late' : ''}>{STATUS[p.status]}</span>{p.by === 'assistant' && p.status === 'draft' ? ' by your assistant' : ''}{p.accounts.length ? ` · ${p.status === 'partial' || p.status === 'publishing' ? `${done} of ` : ''}${plural(p.accounts.length, 'account')}` : ''}{p.seriesId ? ' · repeats' : ''}</span>
+    <span className="muted small">{p.scheduledAt ? `${p.status === 'draft' ? 'Planned for ' : ''}${when(p.scheduledAt)} · ` : ''}<span className={bad ? 'late' : ''}>{stand(p)}</span>{p.by === 'assistant' && p.status === 'draft' ? ' by your assistant' : ''}{p.accounts.length ? ` · ${p.status === 'partial' || p.status === 'publishing' ? `${done} of ` : ''}${plural(p.accounts.length, 'account')}` : ''}{p.seriesId ? ' · repeats' : ''}</span>
     {wait && <span className="small muted">{wait}</span>}</span><span className="pfs">{platformsOf(p, d.accounts).map((x) => <Badge key={x} p={x} />)}</span></>;
   return <li>{picked === undefined ? <Link to={`/studio/${p.id}`}>{body}</Link> : <label className="st-pick"><input type="checkbox" checked={picked} onChange={onPick} />{body}</label>}</li>;
 }

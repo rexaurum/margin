@@ -20,12 +20,14 @@ const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypmp42'), 
 
 /** a pretend platform whose answers can go missing */
 function fake() {
-  const f = { feed: [] as string[], calls: 0, mode: 'ok' as 'ok' | 'lost-after' | 'lost-before' | 'refuse' | 'rate' | 'auth' | 'crash', settle: 'look' as 'look' | 'unknown', refreshes: 0, waits: 0, items: [] as any[] };
+  const f = { feed: [] as string[], calls: 0, after: '' as '' | 'auth' | 'refused' | 'lost' | 'failed', hold: null as null | Promise<void>, mode: 'ok' as 'ok' | 'lost-after' | 'lost-before' | 'refuse' | 'rate' | 'auth' | 'crash', settle: 'look' as 'look' | 'unknown', refreshes: 0, waits: 0, items: [] as any[] };
   const api: PlatformApi = {
     platform: 'bluesky', renewMs: 5 * MIN,
     password: async (c, handle) => [{ remoteId: `did:${handle}`, name: handle, handle, photo: null, followers: 10, tokens: { access: 'SECRET-ACCESS', refresh: 'SECRET-REFRESH', expiresAt: c.now() + 2 * HOUR, scopes: ['post'] } }],
     refresh: async (c) => { f.refreshes++; return { access: 'SECRET-ACCESS-2', refresh: 'SECRET-REFRESH-2', expiresAt: c.now() + 2 * HOUR }; },
     async publish(j: Job) {
+      if (j.state.sent) { if (f.after) throw new SocialError(f.after, 'Trouble while checking.'); return { done: true, remoteId: 'r1' }; }
+      if (f.hold) await f.hold;
       if (f.waits > 0 && !j.state.ready) { f.waits--; return { wait: 10_000 }; }
       const id = await j.commit(async () => {
         f.calls++;
@@ -38,9 +40,10 @@ function fake() {
         if (f.mode === 'crash') throw new TypeError('boom');
         return `r${f.feed.length}`;
       });
+      if (f.after) { j.save({ sent: true }); return { wait: 10_000 }; }
       return { done: true, remoteId: id, url: `https://example.com/${id}` };
     },
-    async settle(j) { if (f.settle === 'unknown') return 'unknown'; const i = f.feed.lastIndexOf(j.text); return i >= 0 ? { done: true, remoteId: `r${i + 1}`, url: null } : 'absent'; },
+    async settle(j) { if (f.after === 'refused') throw new SocialError('refused', 'No reading today.'); if (f.settle === 'unknown') return 'unknown'; const i = f.feed.lastIndexOf(j.text); return i >= 0 ? { done: true, remoteId: `r${i + 1}`, url: null } : 'absent'; },
     canStats: () => true, stats: async () => ({ followers: 42, items: f.items }),
   };
   return Object.assign(f, { api });
@@ -104,7 +107,7 @@ describe('sending', () => {
   });
   it('picks up after a restart without repeating anything', async () => {
     net.mode = 'lost-after'; await save(at(MIN)); await wait(2 * MIN);
-    net.mode = 'ok'; boot(); social.engine.recover(); now += 3 * MIN; await social.tick();
+    net.mode = 'ok'; boot(); now += 3 * MIN; await social.tick();
     expect(net.feed.length).toBe(1); expect((await one()).status).toBe('posted');
   });
   it('tries again after a rate limit, and after it clears', async () => {
@@ -146,6 +149,26 @@ describe('sending', () => {
   });
 });
 
+describe('once it may be out there', () => {
+  const retry = (b: object) => request(app).post('/api/social/posts/post-0001/retry').set(auth).send({ only: null, sendAgain: false, ...b });
+  it('trouble afterwards never turns it into "not posted", so trying again can’t double it', async () => {
+    for (const after of ['auth', 'refused', 'lost'] as const) {
+      net.after = after; net.feed.length = 0; await save({ kind: 'now' }); await wait(1000); for (let i = 0; i < 12; i++) await wait(3 * HOUR);
+      const p = await one(); expect([after, p.deliveries[0].status]).toEqual([after, 'unsure']); expect((await retry({})).status).toBe(409); expect(net.feed.length).toBe(1);
+      await connect(); net.after = ''; await retry({ check: true }); await wait(1000); expect((await one()).status).toBe('posted'); expect(net.feed.length).toBe(1);
+      await request(app).delete('/api/social/posts/post-0001').set(auth);
+    }
+  });
+  it('a lost answer followed by a refused look stays unsure', async () => { net.mode = 'lost-after'; net.after = 'refused'; await save({ kind: 'now' }); await wait(1000); await wait(3 * MIN); expect((await one()).deliveries[0].status).toBe('unsure'); });
+  it('the platform’s own "it failed" is believed', async () => { net.after = 'failed'; await save({ kind: 'now' }); await wait(1000); await wait(11_000); expect((await one()).status).toBe('failed'); });
+  it('stopping says when it’s too late, and works up to the last step', async () => {
+    net.after = 'lost'; await save({ kind: 'now' }); await wait(1000); expect((await request(app).post('/api/social/posts/post-0001/stop').set(auth)).body.late).toBe(1); expect((await one()).status).toBe('publishing');
+    net.after = ''; let go = () => {}; net.hold = new Promise((r) => { go = r; }); await save({ kind: 'now' }, { text: 'second' }, 'post-0002'); const t = social.tick(); await request(app).post('/api/social/posts/post-0002/stop').set(auth); go(); await t; expect(net.feed).toEqual(['Hello there']); expect((await one('post-0002')).deliveries[0].error).toMatch(/stopped/);
+  });
+  it('one long upload doesn’t hold up the next post', async () => { let go = () => {}; net.hold = new Promise((r) => { go = r; }); await save({ kind: 'now' }); social.engine.pump(); await new Promise((r) => setTimeout(r, 20)); net.hold = null; await save({ kind: 'now' }, { text: 'quick' }, 'post-0002'); social.engine.pump(); await new Promise((r) => setTimeout(r, 30)); expect(net.feed).toEqual(['quick']); go(); await social.tick(); expect(net.feed.length).toBe(2); });
+  it('doesn’t turn up days late after a pause and an outage', async () => { net.mode = 'rate'; await save({ kind: 'now' }); await wait(1000); net.mode = 'ok'; now += 5 * 24 * HOUR; await social.tick(); expect(net.feed.length).toBe(0); expect((await one()).deliveries[0].error).toMatch(/near its time/); await retry({}); await wait(1000); expect(net.feed.length).toBe(1); });
+});
+
 describe('planning', () => {
   it('refuses a save over a newer version, times in the past, and changes once it’s going', async () => {
     const a = await save(at(HOUR)); const v = a.body.post.updatedAt; await save(at(2 * HOUR));
@@ -163,6 +186,7 @@ describe('planning', () => {
     expect(bad.status).toBe(400); expect(bad.body.error).toMatch(/^Post 4:/); expect((await get()).posts.length).toBe(0);
     await request(app).post('/api/social/posts/bulk').set(auth).send({ tz: 'UTC', items }); expect((await get()).posts.length).toBe(3);
   });
+  it('keeps planned drafts as drafts', async () => { await request(app).post('/api/social/posts/bulk').set(auth).send({ tz: 'UTC', items: [{ id: 'plan-0001', content: content({ accounts: [] }), at: new Date(now + HOUR).toISOString(), draft: true }] }); expect(await one('plan-0001')).toMatchObject({ status: 'draft', scheduledAt: new Date(now + HOUR).toISOString() }); await wait(5 * HOUR); expect(net.calls).toBe(0); });
   it('repeats weekly with captions in turn, keeps edits and deletions, and stops when paused', async () => {
     const s = { name: 'Friday tip', content: content(), variants: ['One', 'Two'], rule: { freq: 'week', interval: 1, byDay: [5], mode: 'fixed', text: '' }, time: '18:00', tz: 'Australia/Sydney', start: '2027-01-01', until: null, active: true };
     await request(app).put('/api/social/series/series-01').set(auth).send(s);
@@ -170,6 +194,9 @@ describe('planning', () => {
     await request(app).delete('/api/social/posts/series-01-2027-01-08').set(auth); await request(app).put('/api/social/series/series-01').set(auth).send({ ...s, time: '19:00' });
     ps = (await get()).posts; expect(ps.map((p: any) => p.id.slice(-10)).sort()).toEqual(['2027-01-01', '2027-01-15']); expect(ps[0].scheduledAt.slice(11, 16)).toBe('08:00');
     for (let i = 0; i < 24 * 9; i++) await wait(HOUR); expect(net.feed).toEqual(['One']);
+    // one taken off the schedule and deleted stays deleted; one moved by hand stops with the rest
+    const list = async () => (await get()).posts.filter((p: any) => p.seriesId && p.status === 'scheduled'), [a, b] = await list(); await save({ kind: 'draft' }, { text: a.text }, a.id); await request(app).delete(`/api/social/posts/${a.id}`).set(auth); await request(app).put('/api/social/series/series-01').set(auth).send(s); expect((await list()).map((p: any) => p.id)).not.toContain(a.id);
+    await request(app).put(`/api/social/posts/${b.id}/time`).set(auth).send({ at: new Date(Date.parse(b.scheduledAt) + HOUR).toISOString(), updatedAt: (await one(b.id)).updatedAt });
     await request(app).put('/api/social/series/series-01').set(auth).send({ ...s, active: false }); expect((await get()).posts.filter((p: any) => p.status === 'scheduled').length).toBe(0);
   });
 });
@@ -183,6 +210,12 @@ describe('library', () => {
     expect((await upload('fake.jpg', 'image/jpeg', Buffer.from('<html>not a picture</html>'))).res.status).toBe(400);
     expect((await request(app).post('/api/social/media').set(auth).send({ name: 'x', mime: 'text/html', size: 5 })).status).toBe(400);
     expect((await request(app).post('/api/social/media').set(auth).send({ name: 'big.mp4', mime: 'video/mp4', size: 6 * 1024 * 1024 })).status).toBe(413);
+  });
+  it('survives a cancelled upload, and gives its room back', async () => {
+    const http = await import('node:http'), server = app.listen(0), port = (server.address() as any).port, m = (await request(app).post('/api/social/media').set(auth).send({ name: 'a.mp4', mime: 'video/mp4', size: 4_000_000 })).body, crashes: unknown[] = [], note = (e: unknown) => { crashes.push(e); }; process.on('uncaughtException', note);
+    for (let i = 0; i < 5; i++) { const x = (await request(app).post('/api/social/media').set(auth).send({ name: 'a.mp4', mime: 'video/mp4', size: 100_000 })).body; await new Promise<void>((ok) => { const r = http.request({ port, method: 'PUT', path: `/api/social/media/${x.id}/data?at=0`, headers: { ...auth, 'Content-Length': 100_000 } }); r.on('error', () => ok()); r.write(MP4.subarray(0, 50_000)); setTimeout(() => { r.destroy(); ok(); }, 15); }); await request(app).delete(`/api/social/media/${x.id}`).set(auth); }
+    await new Promise((r) => setTimeout(r, 60)); process.off('uncaughtException', note); server.close(); expect(crashes).toEqual([]);
+    expect((await request(app).post('/api/social/media').set(auth).send({ name: 'b.mp4', mime: 'video/mp4', size: 4_000_000 })).status).toBe(413); now += 31 * MIN; expect((await request(app).post('/api/social/media').set(auth).send({ name: 'b.mp4', mime: 'video/mp4', size: 4_000_000 })).status).toBe(201); expect(m.ready).toBe(false);
   });
   it('gives each file a private address that can’t be altered and runs out', async () => {
     const { id } = await upload('p.jpg', 'image/jpeg', JPG), url = (await get()).media.find((m: any) => m.id === id).url as string;
@@ -239,6 +272,7 @@ describe('signing in with a platform', () => {
     expect((await request(app).get(`/api/social/callback/x?state=${state}&code=abc`).set('Cookie', s.cookie)).status).toBe(400); // and the state is spent
     expect((await request(app).get('/api/social/callback/x?state=made-up&code=%3Cscript%3E')).text).not.toContain('<script>');
   });
+  it('names the Margin account first when others share the server', async () => { await signup('other@example.com'); await request(app).put('/api/social/apps/x').set(auth).send({ id: 'c', secret: 's', options: {} }); const { url } = (await request(app).post('/api/social/connect/x').set(auth)).body, p = new URL(url).pathname, r = await request(app).get(p); expect(r.status).toBe(200); expect(r.text).toContain('me@example.com'); expect((await request(app).post(p)).headers.location).toMatch(/^https:\/\/x\.com/); });
   it('says so when the person cancels', async () => { const s = await start(), r = await request(app).get(`/api/social/callback/x?state=${s.to.searchParams.get('state')}&error=access_denied`).set('Cookie', s.cookie); expect(r.text).toContain('You cancelled'); });
 });
 

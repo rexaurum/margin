@@ -53,7 +53,8 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
   const isOwner = (uid: string) => (db.prepare('SELECT id FROM users ORDER BY created_at, rowid LIMIT 1').get() as { id: string } | undefined)?.id === uid;
 
   // --- background work ----------------------------------------------------------
-  let slowAt = 0, ticking: Promise<void> | null = null;
+  let slowAt = 0;
+  /** hourly chores, kept away from sending so a slow platform can't hold up a post */
   async function slow() {
     if (now() - slowAt < 3600_000) return;
     slowAt = now();
@@ -61,12 +62,14 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     db.prepare('DELETE FROM social_events WHERE id <= (SELECT MAX(id) FROM social_events) - 5000 OR at < ?').run(new Date(now() - 120 * 86400_000).toISOString());
     await accounts.upkeep();
   }
-  function tick(): Promise<void> { return (ticking ??= (async () => { try { await slow(); await engine.tick(); } finally { ticking = null; } })()); }
+  /** everything due, to the end (tests) */
+  async function tick(): Promise<void> { await slow(); await engine.tick(); }
   const failed = (e: unknown) => console.error('[margin] Social Studio check failed', (e as Error).message);
-  const kick = () => { setImmediate(() => engine.tick().catch(failed)); };
+  const kick = () => { setImmediate(() => { try { engine.pump(); } catch (e) { failed(e); } }); };
   function start(everyMs = 10_000) {
-    engine.recover(); tick().catch(failed);
-    return [setInterval(() => tick().catch(failed), everyMs), setInterval(() => stats.tick().catch(failed), 60_000)];
+    const round = () => { kick(); slow().catch(failed); };
+    round();
+    return [setInterval(round, everyMs), setInterval(() => stats.tick().catch(failed), 60_000)];
   }
 
   // --- helpers --------------------------------------------------------------------
@@ -90,12 +93,20 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
 
   // --- open addresses: each carries its own proof ------------------------------------
   const open = rateLimit(60, 60_000);
-  router.get('/go/:go', open, (req, res) => {
+  // with more than one person on this server, someone could pass their link on; say whose Margin it is first
+  router.get('/go/:go', open, (req, res, next) => {
+    const who = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n > 1 && accounts.whose(req.params.go);
+    if (!who) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('html').send(page('Connect to this Margin?', `This gives the Margin account ${who} permission to post for you. Only go on if that’s you.`).replace('<a href="/studio/accounts">Back to Margin</a>', '<form method="post"><button style="font:600 16px system-ui;margin-top:10px;padding:11px 20px;border:0;border-radius:10px;background:#354BD2;color:#fff">Yes, that’s me</button></form>'));
+  });
+  router.all('/go/:go', open, (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'POST') return res.sendStatus(405);
     const g = accounts.go(req.params.go, back(req));
     if (!g) return res.status(410).type('html').send(page('This link has expired', 'Go back to Margin and choose the platform again.'));
     res.setHeader('Set-Cookie', `margin_social=${g.cookie}; HttpOnly; SameSite=Lax; Path=/api/social; Max-Age=1200${base(req).startsWith('https') ? '; Secure' : ''}`);
     res.setHeader('Cache-Control', 'no-store');
-    res.redirect(302, g.url);
+    res.redirect(303, g.url);
   });
   router.get('/callback/:platform', open, async (req, res) => {
     const q = (k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string) : undefined);
@@ -161,12 +172,12 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     if (b.when.kind === 'now') { engine.fire(); post = engine.view(engine.post(u, post.id)!); kick(); } // already on its way by the time the app hears back
     return { ...all(u), post };
   }));
-  router.post('/posts/bulk', json, does((req, u) => { const b = z.object({ tz: Tz, items: z.array(z.object({ id: Key, content: Content, at: At.nullable() })).min(1).max(100) }).parse(req.body); engine.saveMany(u, b.items, b.tz); return all(u); }));
+  router.post('/posts/bulk', json, does((req, u) => { const b = z.object({ tz: Tz, items: z.array(z.object({ id: Key, content: Content, at: At.nullable(), draft: z.boolean().optional() })).min(1).max(100) }).parse(req.body); engine.saveMany(u, b.items, b.tz); return all(u); }));
   router.post('/posts/shift', json, does((req, u) => { const b = z.object({ ids: z.array(id).min(1).max(200), days: z.number().int().min(-60).max(60) }).parse(req.body); engine.shift(u, b.ids, b.days); return all(u); }));
   router.put('/posts/:id/time', json, does((req, u) => { const b = z.object({ at: At, updatedAt: S.max(40) }).parse(req.body); const post = engine.move(u, req.params.id, b.at, b.updatedAt); return { ...all(u), post }; }));
   router.post('/posts/:id/duplicate', does((req, u) => { const post = engine.duplicate(u, req.params.id); return { ...all(u), post }; }));
-  router.post('/posts/:id/retry', json, does((req, u) => { const b = z.object({ only: z.array(id).nullable(), sendAgain: z.boolean() }).parse(req.body); engine.retry(u, req.params.id, b.only, b.sendAgain); kick(); return all(u); }));
-  router.post('/posts/:id/stop', does((req, u) => { engine.stop(u, req.params.id); return all(u); }));
+  router.post('/posts/:id/retry', json, does((req, u) => { const b = z.object({ only: z.array(id).nullable(), sendAgain: z.boolean(), check: z.boolean().default(false) }).parse(req.body); engine.retry(u, req.params.id, b.only, b.sendAgain, b.check); kick(); return all(u); }));
+  router.post('/posts/:id/stop', does((req, u) => { const late = engine.stop(u, req.params.id); return { ...all(u), late }; }));
   router.post('/deliveries/:id/there', json, does((req, u) => { const url = z.object({ url: S.max(2000).nullable() }).parse(req.body).url; engine.confirmThere(u, req.params.id, url && /^https:\/\//.test(url) ? url : null); return all(u); }));
   router.delete('/posts/:id', does((req, u) => { engine.remove(u, req.params.id); return all(u); }));
 

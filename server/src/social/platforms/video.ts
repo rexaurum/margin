@@ -53,7 +53,7 @@ export const youtube: PlatformApi = {
     const [m] = j.media, token = j.account.token, url = (id: string) => (m.width && m.height && m.height >= m.width && (m.duration ?? 999) <= 180 ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`);
     if (!j.state.video) {
       let from = 0;
-      if (j.state.session) { const s = await ytSession(j); if (!s) j.save({ session: undefined }); else if ('id' in s) j.save({ video: s.id }); else from = s.at; }
+      if (j.state.session) { const s = await ytSession(j); if (!s) j.save({ session: undefined }); else if ('id' in s) j.save({ video: s.id, sent: true }); else from = s.at; }
       if (!j.state.session) {
         const r = good(await j.http('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet%2Cstatus', {
           token, headers: { 'X-Upload-Content-Length': String(m.size), 'X-Upload-Content-Type': m.mime },
@@ -64,12 +64,12 @@ export const youtube: PlatformApi = {
       if (!j.state.video) {
         // the video exists once the last byte lands, so the whole upload is the step to be careful with
         const r = await j.commit(async () => good(await j.http(j.state.session, { method: 'PUT', token, headers: { 'Content-Type': m.mime, ...(from ? { 'Content-Range': `bytes ${from}-${m.size - 1}/${m.size}` } : {}) }, body: await slice(m, from), timeout: 25 * MIN }), ytExplain));
-        j.save({ video: String(r.data.id) });
+        j.save({ video: String(r.data.id), sent: true });
       }
     }
     const id: string = j.state.video, v = (await yt(j, 'videos', token, { part: 'status,processingDetails', id })).items?.[0];
     const why = v?.status?.rejectionReason || v?.status?.failureReason;
-    if (why) throw new SocialError('refused', `YouTube rejected the video: ${String(why).replace(/([A-Z])/g, ' $1').toLowerCase()}.`);
+    if (why) throw new SocialError('failed', `YouTube rejected the video: ${String(why).replace(/([A-Z])/g, ' $1').toLowerCase()}.`);
     const ready = v?.status?.uploadStatus === 'processed';
     if (!j.state.uploadedAt) j.save({ uploadedAt: j.now() });
     const note: string[] = [];
@@ -88,7 +88,7 @@ export const youtube: PlatformApi = {
     if (!j.state.session) return 'absent';
     const s = await ytSession(j);
     if (!s) return 'unknown';
-    if ('id' in s) { j.save({ video: s.id }); return { wait: SEC }; }
+    if ('id' in s) { j.save({ video: s.id, sent: true }); return { wait: SEC }; }
     return 'absent'; // part-way: publish() carries on from the last byte
   },
   canStats: () => true,
@@ -167,7 +167,7 @@ export const tiktok: PlatformApi = {
       return { wait: 10 * SEC };
     }
     const r = await tt(j, '/post/publish/status/fetch/', token, { publish_id: j.state.publishId }), s = r.data.data;
-    if (s.status === 'FAILED') throw ttError(String(s.fail_reason || 'failed'));
+    if (s.status === 'FAILED') throw new SocialError('failed', ttError(String(s.fail_reason || 'failed')).message);
     if (s.status === 'SEND_TO_USER_INBOX') return { done: true, remoteId: j.state.publishId, url: null, note: 'It’s in your TikTok inbox. Open TikTok, tap the notification, paste the caption and post it.' };
     if (s.status === 'PUBLISH_COMPLETE') {
       const id = /"publicaly_available_post_id"\s*:\s*\[\s*"?(\d+)/.exec(r.text)?.[1]; // too long for a JSON number
@@ -178,7 +178,7 @@ export const tiktok: PlatformApi = {
   async settle(j) {
     if (!j.state.publishId) return 'absent';
     const s = (await tt(j, '/post/publish/status/fetch/', j.account.token, { publish_id: j.state.publishId })).data.data;
-    if (s.status === 'PROCESSING_UPLOAD' && (n(s.uploaded_bytes) ?? 0) < j.media[0].size) return 'absent'; // it never got the whole file, so this one can't post
+    if (s.status === 'PROCESSING_UPLOAD' && n(s.uploaded_bytes) != null && n(s.uploaded_bytes)! < j.media[0].size) return 'absent'; // it never got the whole file, so this one can't post
     if (s.status === 'FAILED') return 'absent';
     j.save({ sent: true });
     return { wait: 5 * SEC };
@@ -238,10 +238,9 @@ export const pinterest: PlatformApi = {
     return { done: true, remoteId: String(r.id), url: `https://www.pinterest.com/pin/${r.id}/` };
   },
   async settle(j) {
-    if (!j.text) return 'unknown';
     const d = await pi(j, `/boards/${j.board}/pins`, j.account.token, { query: { page_size: 25 } });
-    const hit = findSent<any>(d.items || [], j, (p) => ({ text: p.description || '', at: /Z|[+-]\d\d:?\d\d$/.test(p.created_at) ? p.created_at : `${p.created_at}Z` }));
-    return hit ? { done: true, remoteId: String(hit.id), url: `https://www.pinterest.com/pin/${hit.id}/` } : 'absent';
+    const hit = findSent<any>(d.items || [], j, (p) => ({ id: String(p.id), text: p.description || '', at: /Z|[+-]\d\d:?\d\d$/.test(p.created_at) ? p.created_at : `${p.created_at}Z` }));
+    return hit === 'unseen' || hit === 'unknown' ? hit : { done: true, remoteId: String(hit.id), url: `https://www.pinterest.com/pin/${hit.id}/` };
   },
   canStats: () => true,
   async stats(c, a) {

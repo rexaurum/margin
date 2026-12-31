@@ -76,6 +76,7 @@ const MIGRATIONS: string[] = [
 export function openDb(file: string): DB {
   const db = new Database(file);
   db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = FULL'); // a note that a post is being sent has to survive a power cut, or it could go out twice
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
   const version = db.pragma('user_version', { simple: true }) as number;

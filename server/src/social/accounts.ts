@@ -46,6 +46,7 @@ export function createAccounts(d: Deps) {
     db.prepare('INSERT INTO social_oauth (state,go,user_id,platform,verifier,at) VALUES (?,?,?,?,?,?)').run(`-${sha(go)}`, sha(go), uid, platform, vault.seal(crypto.randomBytes(48).toString('base64url'), 'verifier'), now());
     return go;
   }
+  const whose = (token: string) => (db.prepare('SELECT u.email FROM social_oauth o JOIN users u ON u.id=o.user_id WHERE o.go=? AND o.cookie IS NULL').get(sha(token)) as { email: string } | undefined)?.email;
   /** opened once, within five minutes: ties the sign-in to this browser and sends it on */
   function go(token: string, redirect: (p: Platform) => string): { url: string; cookie: string } | null {
     const r = db.prepare('SELECT * FROM social_oauth WHERE go=? AND cookie IS NULL AND at>?').get(sha(token), now() - 5 * 60_000) as { platform: Platform; verifier: string } | undefined, a = r && app(r.platform);
@@ -151,6 +152,6 @@ export function createAccounts(d: Deps) {
     db.prepare('DELETE FROM social_accounts WHERE id=?').run(id);
     d.log(uid, 'info', `Disconnected ${r.name} on ${platformName(r.platform)}.`);
   }
-  return { row, rows, list, view, app, saveApp, begin, go, finish, password, use, ended, upkeep, refreshExtra, disconnect, ctx };
+  return { row, rows, list, view, app, saveApp, begin, whose, go, finish, password, use, ended, upkeep, refreshExtra, disconnect, ctx };
 }
 export type Accounts = ReturnType<typeof createAccounts>;

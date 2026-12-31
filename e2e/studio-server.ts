@@ -13,7 +13,7 @@ const sent: { host: string; path: string; body: any }[] = [], H = 3600_000, now 
 let lose = false;
 const jwt = (s: number) => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + s })).toString('base64url')}.s`;
 const said = ['Bakit laging trapik sa EDSA? #pinoy #animation', 'Magkano na ang bigas ngayon? #presyo #pinoy', 'Paano nabuo ang Panguil Bay #mindanao', 'Ang pinakamahabang tulay #mindanao #pinoy', 'Lola vs. smartphone #pinoy #comedy'];
-const past = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `old${i}`, text: said[i % said.length], at: new Date(now - (i * 2.3 + 0.4) * 24 * H - (i % 3) * 5 * H).toISOString(), views: 400 + ((i * 7919) % 900) + (i % 5 === 0 ? 2600 : 0) }));
+const past = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `old${i}`, text: said[i % said.length], at: new Date(now - (i + 1) * 24 * H).toISOString(), views: 700 + ((i * 7919) % 500) + (i % 7 === 5 ? 1900 : i % 7 === 2 ? 700 : 0) }));
 const answer = (u: URL, m: string, body: any): { status?: number; json?: any; headers?: any } => {
   const p = u.pathname, h = u.hostname;
   if (p.endsWith('createSession')) return body.password === 'good-pass' ? { json: { did: 'did:plc:me', handle: body.identifier, accessJwt: jwt(7200), refreshJwt: jwt(9e6), didDoc: { service: [{ id: '#atproto_pds', serviceEndpoint: 'https://pds.host.bsky.network' }] } } } : { status: 401, json: { error: 'AuthenticationRequired' } };

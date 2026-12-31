@@ -27,19 +27,19 @@ const at = encodeURIComponent;
 
 export const studio = {
   async load(): Promise<StudioData | undefined> {
-    if (!account.token) return;
-    if (whose !== account.token) { whose = account.token; set({ data: null, error: null }); } // another account's posts never show
+    if (!account.token) return void forget();
+    if (whose !== account.token) { forget(); whose = account.token; } // another account's posts never show
     try { return keep(await send('')); } catch (e) { set({ error: navigator.onLine ? (e as Error).message : 'You’re offline. Social Studio needs a connection; anything already scheduled still goes out.' }); }
   },
   now: () => state.data,
   save: async (id: string, content: SocialContent, when: SaveWhen, tz: string, updatedAt: string | null): Promise<SocialPost> => keep(await send(`/posts/${id}`, 'PUT', { content, when, tz, updatedAt })).post,
-  bulk: (items: { id: string; content: SocialContent; at: string | null }[], tz: string) => change('/posts/bulk', 'POST', { items, tz }),
+  bulk: (items: { id: string; content: SocialContent; at: string | null; draft?: boolean }[], tz: string) => change('/posts/bulk', 'POST', { items, tz }),
   shift: (ids: string[], days: number) => change('/posts/shift', 'POST', { ids, days }),
   move: (p: SocialPost, when: number) => change(`/posts/${at(p.id)}/time`, 'PUT', { at: new Date(when).toISOString(), updatedAt: p.updatedAt }),
   duplicate: async (id: string): Promise<SocialPost> => keep(await send(`/posts/${at(id)}/duplicate`, 'POST')).post,
-  retry: (id: string, only: string[] | null, sendAgain: boolean) => change(`/posts/${at(id)}/retry`, 'POST', { only, sendAgain }),
+  retry: (id: string, only: string[] | null, how: 'failed' | 'check' | 'send again') => change(`/posts/${at(id)}/retry`, 'POST', { only, sendAgain: how === 'send again', check: how === 'check' }),
   there: (delivery: string, url: string | null) => change(`/deliveries/${at(delivery)}/there`, 'POST', { url }),
-  stop: (id: string) => change(`/posts/${at(id)}/stop`, 'POST'),
+  stop: async (id: string): Promise<number> => { const { late, ...d } = await send(`/posts/${at(id)}/stop`, 'POST'); keep(d as StudioData); return late; },
   remove: (id: string) => change(`/posts/${at(id)}`, 'DELETE'),
   saveTemplate: (id: string, name: string, content: SocialContent) => change(`/templates/${id}`, 'PUT', { name, content }),
   removeTemplate: (id: string) => change(`/templates/${at(id)}`, 'DELETE'),
@@ -69,6 +69,9 @@ export const studio = {
   },
 };
 function patch(m: LibraryItem) { if (state.data) set({ data: { ...state.data, media: state.data.media.some((x) => x.id === m.id) ? state.data.media.map((x) => (x.id === m.id ? m : x)) : [m, ...state.data.media] } }); }
+/** what someone was still writing. Gone with the rest when they sign out. */
+export const unsaved = new Map<string, unknown>();
+function forget() { unsaved.clear(); whose = null; if (state.data || state.error) set({ data: null, error: null }); }
 export const mediaUrl = (u: string | null) => (u ? account.server + u : null);
 
 export function useStudio(on = true): State {
@@ -81,7 +84,7 @@ export function useStudio(on = true): State {
     document.addEventListener('visibilitychange', again);
     return () => { clearInterval(i); document.removeEventListener('visibilitychange', again); };
   }, [on, busy]);
-  return s;
+  return account.token ? s : { data: null, error: null };
 }
 
 // --- uploading --------------------------------------------------------------------

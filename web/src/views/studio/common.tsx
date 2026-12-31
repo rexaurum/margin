@@ -3,7 +3,7 @@ import { Link, NavLink } from 'react-router-dom';
 import { formatDay, formatTime, instantToLocal, PLATFORM, platformName, PLATFORMS, todayIn, type Platform, type SocialAccount, type SocialBrand, type SocialPost } from '@margin/shared';
 import { settings, toast } from '../../data/store';
 import { account } from '../../data/sync';
-import { mediaUrl, upload, useStudio, type LibraryItem, type StudioData } from '../../data/social';
+import { mediaUrl, unsaved, upload, useStudio, type LibraryItem, type StudioData } from '../../data/social';
 import { I } from '../../ui/icons';
 
 export const Badge = ({ p }: { p: Platform }) => <span className="pf" title={platformName(p)} aria-label={platformName(p)}>{PLATFORM[p].short}</span>;
@@ -13,6 +13,15 @@ export const zone = (tz: string) => (tz.split('/').pop() || tz).replace(/_/g, ' 
 export const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 export const mbs = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(n < 1e7 ? 1 : 0)} MB`);
 export const newId = () => crypto.randomUUID();
+/** like useState, but what was typed is still there after leaving the page and coming back */
+export function useKept<T>(key: string, first: () => T): [T, (v: T | ((o: T) => T)) => void] {
+  const [v, set] = useState<T>(() => (unsaved.has(key) ? (unsaved.get(key) as T) : first()));
+  return [v, (n) => set((o) => { const x = typeof n === 'function' ? (n as (o: T) => T)(o) : n; unsaved.set(key, x); return x; })];
+}
+export const dropKept = (start: string) => { for (const k of [...unsaved.keys()]) if (k.startsWith(start)) unsaved.delete(k); };
+/** a TikTok inbox delivery is only half done, whatever the platform calls it */
+export const inTikTok = (p: Pick<SocialPost, 'deliveries'>) => p.deliveries.some((x) => x.status === 'posted' && x.note?.includes('inbox'));
+export const stand = (p: Pick<SocialPost, 'status' | 'deliveries'>) => (p.status === 'posted' && inTikTok(p) ? 'Finish it in TikTok' : STATUS[p.status]);
 
 /** loads the studio and covers every case that isn't "ready" */
 export function Gate({ title = 'Social Studio', children }: { title?: string; children: (d: StudioData) => ReactNode }) {

@@ -41,6 +41,14 @@ Branch `social-studio`. Status words: **done** is built and tested; **needs you*
 | Writing help: captions, per-account versions, hashtags, titles, plans | done through a connected assistant, or your own Anthropic key |
 | Webhooks (Meta, TikTok), activity log | done, optional |
 
+## Checks done
+
+- 181 unit and integration tests. The engine is tested for lost answers, crashes, restarts, rate limits, ended access, stops, outages and long uploads.
+- A browser walkthrough of the whole feature on a phone and a desktop screen, in light and dark, against stand-ins for the platforms.
+- Margin's ten earlier browser walkthroughs still pass.
+- The database upgrade from the live layout, and memory while sending large files (about 40 MB extra).
+- An independent review found 20 problems, among them ways an uncertain post could be sent twice after "Try again". All 20 are fixed, the serious ones with a test each.
+
 ## Known gaps
 
 - Nothing has been sent to a real platform. The stand-ins follow the official documentation, but some field names come from general knowledge and are marked so in `docs/social-platforms/`.
