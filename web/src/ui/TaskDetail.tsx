@@ -41,6 +41,7 @@ export function TaskDetail({ id, onClose, projects }: { id: string; onClose: () 
         <button className="icon-btn" onClick={onClose} aria-label="Close task"><I.back /></button>
         <span className="muted small">{task.projectId ? pmap.get(task.projectId)?.name : 'Inbox'}</span>
         <span style={{ flex: 1 }} />
+        <button className="icon-btn" onClick={() => nav(`/studio/new?task=${encodeURIComponent(task.id)}`)} aria-label="Make a social post" title="Make a social post"><I.publish /></button>
         <button className="icon-btn" onClick={() => { const nid = actions.createTask({ ...strip(task), title: task.title + ' (copy)', source: null, completedAt: null, nextAt: null }); nav(`?task=${nid}`, { replace: true }); }} aria-label="Duplicate" title="Duplicate">⧉</button>
         <button className="icon-btn" onClick={() => actions.archiveCards([task.id], !task.archivedAt, task.archivedAt ? 'Out of the archive' : 'Archived')} aria-label={task.archivedAt ? 'Take out of the archive' : 'Archive this task'} title={task.archivedAt ? 'Take out of the archive' : 'Archive'} aria-pressed={!!task.archivedAt}><I.archive /></button>
         <button className="icon-btn" onClick={() => { actions.remove('task', task.id, task.title); onClose(); }} aria-label="Move to Trash" title="Move to Trash"><I.trash /></button>

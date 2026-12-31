@@ -139,6 +139,7 @@ describe('sending', () => {
     for (let i = 0; i < 100; i++) { db.prepare(`INSERT INTO social_posts VALUES (?,?,'{}','posted',?,'UTC',NULL,'person',0,'','')`).run(`old-${i}`, u, now - HOUR); put.run(`d-${i}`, `old-${i}`, u, acc, now - HOUR + i); }
     await save({ kind: 'now' }); await wait(1000); expect(net.feed.length).toBe(0); expect((await one()).deliveries[0].note).toMatch(/limit/); await wait(23 * HOUR + 2 * MIN); expect(net.feed.length).toBe(1);
   });
+  it('is on its way as soon as you post now', async () => { const r = await save({ kind: 'now' }); expect(r.body.post.status).toBe('publishing'); expect(r.body.post.deliveries.length).toBe(1); expect((await save(at(HOUR))).status).toBe(409); });
   it('stops what hasn’t been sent', async () => {
     net.mode = 'rate'; await save({ kind: 'now' }); await wait(1000); expect((await request(app).delete('/api/social/posts/post-0001').set(auth)).status).toBe(409);
     await request(app).post('/api/social/posts/post-0001/stop').set(auth); expect((await one()).status).toBe('failed'); net.mode = 'ok'; await wait(24 * HOUR); expect(net.feed.length).toBe(0);

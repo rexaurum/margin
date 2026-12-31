@@ -290,6 +290,6 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
     settlePost(id);
   }
   const nudge = (platform: Platform, match?: string) => db.prepare(`UPDATE social_deliveries SET next_at=? WHERE status='waiting' AND platform=? AND (? IS NULL OR instr(state, ?))`).run(now(), platform, match ?? null, match ?? '').changes;
-  return { list, save, saveMany, move, shift, remove, duplicate, retry, confirmThere, stop, series, saveSeries, removeSeries, makeSeries, tick, recover, nudge, problems, view, post, content };
+  return { list, save, saveMany, move, shift, remove, duplicate, retry, confirmThere, stop, series, saveSeries, removeSeries, makeSeries, fire, tick, recover, nudge, problems, view, post, content };
 }
 export type Engine = ReturnType<typeof createEngine>;

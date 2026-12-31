@@ -474,6 +474,7 @@ function TagsInput({ note }: { note: Note }) {
 
 function NoteMenu({ note, onHistory, onDelete }: { note: Note; onHistory: () => void; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
+  const nav = useNavigate();
   const exportMd = () => {
     const blob = new Blob([blocksToMarkdown(note)], { type: 'text/markdown' });
     const a = document.createElement('a');
@@ -486,6 +487,7 @@ function NoteMenu({ note, onHistory, onDelete }: { note: Note; onHistory: () => 
       <button className="icon-btn" aria-haspopup="menu" aria-expanded={open} aria-label="Note actions" onClick={() => setOpen(!open)}><I.more /></button>
       {open && (
         <div role="menu" className="card" style={{ position: 'absolute', right: 0, top: 40, zIndex: 10, minWidth: 210, padding: 6 }} onClick={() => setOpen(false)}>
+          <button role="menuitem" className="nav-item" onClick={() => nav(`/studio/new?note=${encodeURIComponent(note.id)}`)}>Make a social post</button>
           <button role="menuitem" className="nav-item" onClick={exportMd}>Export as Markdown</button>
           <button role="menuitem" className="nav-item" onClick={onHistory} disabled={!account.token}>Version history{!account.token ? ' (needs sync)' : ''}</button>
           <button role="menuitem" className="nav-item" style={{ color: 'var(--danger)' }} onClick={onDelete}>Move to Trash</button>

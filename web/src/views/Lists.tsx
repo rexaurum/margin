@@ -246,7 +246,7 @@ export function Browse() {
       <nav className="browse" aria-label="Browse">
         <Link to="/inbox"><I.inbox /> Inbox</Link>
         <Link to="/search"><I.search /> Search</Link>
-        <Link to="/publish"><I.publish /> Publish</Link>
+        <Link to="/studio"><I.publish /> Social Studio</Link>
         <Link to="/habits"><I.habit /> Habits</Link>
         <Link to="/focus"><I.focus /> Focus timer</Link>
         <Link to="/review"><I.review /> Weekly review</Link>

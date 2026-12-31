@@ -2,7 +2,7 @@
 // a number that isn't there stays null and is never filled in.
 
 import { addDays, instantToLocal, WEEKDAYS } from './dates';
-import { hashtagsIn, type Platform, type SocialAccount } from './social';
+import { hashtagsIn, platformName, type Platform, type SocialAccount } from './social';
 
 export const METRICS = ['views', 'reach', 'impressions', 'likes', 'comments', 'shares', 'saves'] as const;
 export type Metric = (typeof METRICS)[number];
@@ -60,7 +60,7 @@ export function bestTimes(items: SocialItem[], tz: string, top = 5): { ideas: Ti
     slots.set(k, [...(slots.get(k) || []), v]);
   }
   const mean = [...s.values()].reduce((a, b) => a + b, 0) / s.size;
-  const ideas = [...slots].filter(([, v]) => v.length >= 2).map(([k, v]) => { const [dow, hour] = k.split('-').map(Number); return { dow, hour, lift: (v.reduce((a, b) => a + b, 0) + 3 * mean) / (v.length + 3) / mean, posts: v.length }; })
+  const ideas = [...slots].filter(([, v]) => v.length >= 3).map(([k, v]) => { const [dow, hour] = k.split('-').map(Number); return { dow, hour, lift: (v.reduce((a, b) => a + b, 0) + 3 * mean) / (v.length + 3) / mean, posts: v.length }; })
     .filter((x) => x.lift > 1.03).sort((a, b) => b.lift - a.lift || b.posts - a.posts).slice(0, top);
   return { ideas, from: s.size };
 }
@@ -81,17 +81,17 @@ export const topItems = (items: SocialItem[], n = 5) => { const s = scores(items
 /** plain suggestions, each with the evidence it rests on */
 export function contentIdeas(items: SocialItem[], accounts: Pick<SocialAccount, 'id' | 'name' | 'platform'>[], today: string, tz: string): { text: string; why: string; item?: SocialItem }[] {
   const out: { text: string; why: string; item?: SocialItem }[] = [];
-  const s = scores(items), best = [...s].sort((a, b) => b[1] - a[1]).filter(([, v]) => v >= 1.5).slice(0, 2);
+  const s = scores(items), key = (i: SocialItem) => i.text.trim().slice(0, 40), best = [...s].sort((a, b) => b[1] - a[1]).filter(([i, v], n, l) => v >= 1.5 && l.findIndex(([x]) => key(x) === key(i)) === n).slice(0, 2);
   for (const [item, v] of best) {
-    const where = new Set(items.filter((i) => i.text.trim() && i.text.trim().slice(0, 40) === item.text.trim().slice(0, 40)).map((i) => i.accountId));
+    const where = new Set(items.filter((i) => key(i) && key(i) === key(item)).map((i) => i.accountId));
     const missing = accounts.filter((a) => !where.has(a.id) && a.id !== item.accountId);
-    out.push({ item, text: missing.length ? `Bring “${item.text.trim().split('\n')[0].slice(0, 60) || 'this post'}” to ${missing.slice(0, 2).map((a) => a.name).join(' and ')}` : `Make a follow-up to “${item.text.trim().split('\n')[0].slice(0, 60) || 'this post'}”`, why: `${v.toFixed(1)}× the usual views on that account` });
+    out.push({ item, text: missing.length ? `Bring “${item.text.trim().split('\n')[0].slice(0, 60) || 'this post'}” to ${missing.slice(0, 2).map((a) => `${a.name} on ${platformName(a.platform)}`).join(' and ')}` : `Make a follow-up to “${item.text.trim().split('\n')[0].slice(0, 60) || 'this post'}”`, why: `${v.toFixed(1)}× the usual views on that account` });
   }
   const t = bestTimes(items, tz, 1).ideas[0];
   if (t) out.push({ text: `Try your next post on ${describeSlot(t)}`, why: `${Math.round((t.lift - 1) * 100)}% above usual across ${t.posts} posts` });
   for (const a of accounts) {
     const mine = items.filter((i) => i.accountId === a.id).map((i) => instantToLocal(Date.parse(i.at), tz).date).sort();
-    if (mine.length >= 3 && mine[mine.length - 1] < addDays(today, -7)) { out.push({ text: `${a.name} has been quiet`, why: `last post ${mine[mine.length - 1]}` }); break; }
+    if (mine.length >= 3 && mine[mine.length - 1] < addDays(today, -7)) { out.push({ text: `${a.name} on ${platformName(a.platform)} has been quiet`, why: `last post ${mine[mine.length - 1]}` }); break; }
   }
   return out;
 }

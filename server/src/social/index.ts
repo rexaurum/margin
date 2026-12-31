@@ -157,8 +157,8 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
   // --- posts -----------------------------------------------------------------------
   router.put('/posts/:id', json, does((req, u) => {
     const b = z.object({ content: Content, when: WhenZ, tz: Tz, updatedAt: S.max(40).nullable() }).parse(req.body);
-    const post = engine.save(u, Key.parse(req.params.id), b.content, b.when, b.tz, b.updatedAt);
-    if (b.when.kind === 'now') kick();
+    let post = engine.save(u, Key.parse(req.params.id), b.content, b.when, b.tz, b.updatedAt);
+    if (b.when.kind === 'now') { engine.fire(); post = engine.view(engine.post(u, post.id)!); kick(); } // already on its way by the time the app hears back
     return { ...all(u), post };
   }));
   router.post('/posts/bulk', json, does((req, u) => { const b = z.object({ tz: Tz, items: z.array(z.object({ id: Key, content: Content, at: At.nullable() })).min(1).max(100) }).parse(req.body); engine.saveMany(u, b.items, b.tz); return all(u); }));
