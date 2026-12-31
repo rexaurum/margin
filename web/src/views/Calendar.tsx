@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  addDays, addMonths, awayIds, DEFAULT_BLOCK_MIN, eventItems, formatDay, formatTime, fromMin, instantToLocal, isOpen, layoutDay, localToInstant, MONTHS, taskItems, toDate, WEEKDAYS,
+  addDays, addMonths, awayIds, DEFAULT_BLOCK_MIN, eventItems, formatDay, formatTime, fromMin, instantToLocal, isOpen, layoutDay, localToInstant, MONTHS, publishName, taskItems, toDate, WEEKDAYS,
   type CalItem, type EventItem, type Task, type TaskItem,
 } from '@margin/shared';
 import { actions, getTask, settings, useData } from '../data/store';
 import { useEvents } from '../data/calendar';
+import { usePublish } from '../data/publish';
 import { account } from '../data/sync';
 import { I } from '../ui/icons';
 import { usePickup, zoneAt } from '../ui/drag';
@@ -14,6 +15,7 @@ import { InlineAdd, useSelection } from '../ui/tasks';
 type Mode = 'day' | '3day' | 'week' | 'month';
 const HOUR = 48; // px
 const SNAP = 15;
+const PUBLISH = 'margin-publish'; // stands in for a calendar
 
 const monday = (d: string) => addDays(d, -((toDate(d).getUTCDay() + 6) % 7));
 const snap = (m: number) => Math.round(m / SNAP) * SNAP;
@@ -31,14 +33,18 @@ export function CalendarPage() {
   const [adding, setAdding] = useState<{ date: string; startMin: number } | null>(null);
   const [tip, setTip] = useState(() => !localStorage.getItem('margin.calTip'));
   const sel = useSelection();
+  const nav = useNavigate();
   const setMode = (m: Mode) => { localStorage.setItem('margin.calMode', m); setModeState(m); };
 
   const first = mode === 'week' ? monday(cursor) : mode === 'month' ? monday(cursor.slice(0, 8) + '01') : cursor;
   const count = { day: 1, '3day': 3, week: 7, month: 42 }[mode];
   const days = useMemo(() => Array.from({ length: count }, (_, i) => addDays(first, i)), [first, count]);
   const last = days[days.length - 1];
-  const { events, calendars } = useEvents(first, last);
-  const colors = new Map(calendars.map((c) => [c.id, c]));
+  const { events: outside, calendars } = useEvents(first, last);
+  const { data: pub } = usePublish(!!account.token);
+  // scheduled and sent posts, shown as short events that open the post
+  const events = useMemo(() => [...outside, ...(pub?.posts || []).filter((p) => p.scheduledAt && p.status !== 'draft').map((p) => ({ id: p.id, calendarId: PUBLISH, title: `Post: ${publishName(p)}`, allDay: false, start: Date.parse(p.scheduledAt!), end: Date.parse(p.scheduledAt!) + 30 * 60_000 }))], [outside, pub]);
+  const colors = new Map<string, { color: number; name: string }>([[PUBLISH, { color: 1, name: 'Publish' }], ...calendars.map((c) => [c.id, c] as const)]);
   const archived = useMemo(() => awayIds(projects), [projects]);
   const items = useMemo(() => {
     const m = new Map<string, CalItem[]>(days.map((d) => [d, []]));
@@ -56,6 +62,7 @@ export function CalendarPage() {
   const open = (i: CalItem) => {
     if (swallowClick()) return;
     if (i.kind === 'task') sel.open(i.task.id);
+    else if (i.event.calendarId === PUBLISH) nav(`/publish/${i.event.id}`);
     else setEvent(i);
   };
   // keyboard alternative to dragging

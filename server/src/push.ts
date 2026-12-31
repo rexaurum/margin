@@ -127,6 +127,15 @@ export function createPush(db: DB, opts: { publicUrl?: string; send?: PushSender
     return setInterval(run, everyMs);
   }
 
+  /** one message to all of a person's devices, outside the reminder schedule */
+  async function notify(userId: string, payload: PushPayload) {
+    const subs = db.prepare(`SELECT s.* FROM push_subs s JOIN tokens k ON k.id=s.token_id WHERE s.user_id=? AND k.revoked_at IS NULL`).all(userId) as Sub[];
+    await Promise.all(subs.map((s) => send(s, payload).catch((e) => {
+      if (gone(e)) dropSub(s.id);
+      else console.error(`[margin] push failed (${(e as { statusCode?: number }).statusCode || (e as Error).message})`);
+    })));
+  }
+
   // --- routes ---------------------------------------------------------------
   const router = Router();
   const json = jsonBody({ limit: '20kb' });
@@ -210,5 +219,5 @@ export function createPush(db: DB, opts: { publicUrl?: string; send?: PushSender
     res.json({ ok: true });
   });
 
-  return { router, tick, start };
+  return { router, tick, start, notify };
 }

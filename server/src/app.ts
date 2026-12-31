@@ -9,10 +9,11 @@ import { mcpHandler } from './mcp';
 import { createPush } from './push';
 import type { createBackup } from './backup';
 import { createCalendar } from './calendar';
+import { createPublish } from './publish';
 
-export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush>; calendar?: ReturnType<typeof createCalendar>; backup?: ReturnType<typeof createBackup> }
+export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush>; calendar?: ReturnType<typeof createCalendar>; publish?: ReturnType<typeof createPublish>; backup?: ReturnType<typeof createBackup> }
 
-export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }), calendar = createCalendar(db, { publicUrl }), backup }: AppOptions) {
+export function createApp({ db, webDir, publicUrl, allowSignup, push = createPush(db, { publicUrl }), calendar = createCalendar(db, { publicUrl }), publish = createPublish(db), backup }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -105,6 +106,7 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
   // --- background reminders -----------------------------------------------
   app.use('/api/push', push.router);
   app.use('/api/calendars', calendar.router);
+  app.use('/api/publish', publish.router);
 
   // --- tokens for assistants / API ----------------------------------------
   app.get('/api/tokens', signedIn, (req, res) => {

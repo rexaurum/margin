@@ -21,6 +21,7 @@ import { HabitPage, HabitsPage } from './views/Habits';
 import { ReviewPage } from './views/Review';
 import { useFocusClock } from './data/focus';
 import { CalendarPage } from './views/Calendar';
+import { PublishAccountsPage, PublishPage, PublishPostPage } from './views/Publish';
 
 export function App() {
   const data = useData();
@@ -73,6 +74,7 @@ export function App() {
         <NavLink className="nav-item" to="/upcoming"><I.upcoming /> Upcoming</NavLink>
         <NavLink className="nav-item" to="/calendar"><I.calendar /> Calendar</NavLink>
         <NavLink className="nav-item" to="/notes"><I.notes /> Notes</NavLink>
+        <NavLink className="nav-item" to="/publish"><I.publish /> Publish</NavLink>
         <NavLink className="nav-item" to="/habits"><I.habit /> Habits</NavLink>
         <NavLink className="nav-item" to="/focus"><I.focus /> Focus</NavLink>
         <NavLink className="nav-item" to="/review"><I.review /> Weekly review</NavLink>
@@ -111,6 +113,9 @@ export function App() {
           <Route path="/templates/:id" element={<TemplatePage />} />
           <Route path="/habits" element={<HabitsPage />} />
           <Route path="/habits/:id" element={<HabitPage />} />
+          <Route path="/publish" element={<PublishPage />} />
+          <Route path="/publish/pages" element={<PublishAccountsPage />} />
+          <Route path="/publish/:id" element={<PublishPostPage />} />
           <Route path="/focus" element={<FocusPage />} />
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/search" element={<Search />} />
@@ -126,7 +131,7 @@ export function App() {
         {sel.id && <TaskDetail key={sel.id} id={sel.id} onClose={sel.close} projects={data.projects} />}
       </aside>
 
-      {!loc.pathname.startsWith('/notes/') && loc.pathname !== '/calendar' && (
+      {!loc.pathname.startsWith('/notes/') && loc.pathname !== '/calendar' && !loc.pathname.startsWith('/publish') && (
         <button className="fab" onClick={() => setCapture({ mode: 'task' })} aria-label="Capture a task or note"><I.plus width={26} height={26} /></button>
       )}
       <nav className="bottom-nav" aria-label="Main">

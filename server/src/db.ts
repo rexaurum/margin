@@ -36,6 +36,14 @@ const MIGRATIONS: string[] = [
    CREATE INDEX cal_events_range ON cal_events(calendar_id, start);`,
   `CREATE TABLE push_timers (
      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), at INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL);`,
+  `CREATE TABLE publish_accounts (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), platform TEXT NOT NULL, username TEXT NOT NULL,
+     photo TEXT, connected INTEGER NOT NULL, brand TEXT NOT NULL DEFAULT '');
+   CREATE TABLE publish_posts (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL, status TEXT NOT NULL, scheduled_at TEXT,
+     remote_id TEXT, error TEXT, results TEXT NOT NULL, sent_at INTEGER, checked_at INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+   CREATE INDEX publish_posts_status ON publish_posts(status);
+   CREATE TABLE publish_media (url TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), at INTEGER NOT NULL);`,
 ];
 
 export function openDb(file: string): DB {

@@ -599,3 +599,24 @@ a.btn { text-decoration: none; color: var(--ink); }
 .settings-list + .btn { margin-top: 14px; } .ideas { display: grid; gap: 6px; } .ideas .btn { text-align: left; padding: 8px 12px; } .ideas svg { flex: none; }
 .app:has(.board) .fab { display: none; }
 @media print { .views, .finder { display: none; } }
+
+/* ---- publish ------------------------------------------------------------------------- */
+.late { color: var(--p1); }
+.pub-tabs { margin-bottom: 6px; } .pub-tabs a { display: inline-flex; align-items: center; padding: 6px 18px; min-height: 34px; border-radius: 8px; color: var(--ink-2); text-decoration: none; } .pub-tabs a.active { background: var(--raised); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.steps { padding-left: 20px; } .steps li { margin: 8px 0; } .steps code { font-size: 13px; overflow-wrap: anywhere; }
+.pf { flex: none; display: inline-grid; place-items: center; width: 28px; height: 22px; border-radius: 6px; background: var(--paper-2); border: 1px solid var(--divider); color: var(--ink-2); font-size: 11px; font-weight: 700; } .pfs { display: flex; gap: 3px; flex: none; }
+.pub-list { list-style: none; margin: 0; padding: 0; } .pub-list li { border-bottom: 1px solid var(--divider); } .pub-list li > a:not(.btn) { display: flex; align-items: center; gap: 12px; padding: 11px 4px; color: var(--ink); text-decoration: none; min-height: 56px; } .pub-list li > a:not(.btn):hover { background: rgba(127,120,100,.05); }
+.pub-acc { display: flex; align-items: center; gap: 12px; padding: 9px 4px; min-height: 58px; } .pub-list .grow, .pub-form .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; } .pub-list .grow > span { display: block; } .pub-list .grow .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pub-form > section, .pub-form > details { margin: 0 0 20px; } .pub-form .lbl { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: 600 14px 'DM Sans Variable', sans-serif; } .pub-form .lbl > :last-child:not(:first-child) { margin-left: auto; font-weight: 400; font-size: 13px; }
+.pub-form textarea { width: 100%; border: 1px solid var(--divider); border-radius: 10px; background: var(--raised); padding: 10px 12px; font-size: 16px; resize: vertical; } .pub-form video { display: block; max-width: 100%; max-height: 300px; border-radius: 12px; margin-bottom: 10px; background: #000; }
+.btn.file { position: relative; cursor: pointer; } .btn.file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; } .btn.file:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pub-up progress { width: 100%; height: 8px; accent-color: var(--accent); margin-top: 8px; } .pub-up p { margin: 4px 0 0; }
+.pub-brand { position: relative; border: 0; margin: 0 0 12px; padding: 0; } .pub-brand legend { padding: 0; min-height: 40px; display: flex; align-items: center; color: var(--ink-2); font-size: 14px; } .pub-brand > .btn { position: absolute; right: 0; top: 0; }
+.pub-picks { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); } .pub-picks label { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 6px 12px; border: 1px solid var(--divider); border-radius: 10px; background: var(--raised); cursor: pointer; } .pub-picks label.on { border-color: var(--accent); background: var(--accent-soft); } .pub-picks input, .tick-row input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.pub-each > div { margin: 10px 0 14px; } .tick-row, .card .tick-row { display: flex; align-items: center; gap: 10px; min-height: 42px; margin: 4px 0; font-size: 15px; color: var(--ink); } .pub-form > .tick-row { margin-bottom: 18px; }
+.pub-when input { border: 1px solid var(--divider); border-radius: 10px; background: var(--raised); padding: 8px 12px; min-height: 44px; font-size: 16px; } .pub-form .notice ul { margin: 0; padding-left: 18px; }
+.page-head .btn.primary { color: var(--accent-ink); }
+/* the scrolling area ends in padding, so reach down into it to sit on the edge */
+.pub-foot { position: sticky; z-index: 4; bottom: -43px; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; background: var(--paper); border-top: 1px solid var(--divider); }
+@media (min-width: 900px) { .pub-foot { bottom: -48px; } }
+@media (max-width: 599px) { .pub-list li > a:not(.btn) { flex-wrap: wrap; gap: 6px 12px; } .pub-list li > a .grow { flex-basis: 100%; } }
