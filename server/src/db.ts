@@ -36,14 +36,41 @@ const MIGRATIONS: string[] = [
    CREATE INDEX cal_events_range ON cal_events(calendar_id, start);`,
   `CREATE TABLE push_timers (
      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), at INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL);`,
-  `CREATE TABLE publish_accounts (
-     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), platform TEXT NOT NULL, username TEXT NOT NULL,
-     photo TEXT, connected INTEGER NOT NULL, brand TEXT NOT NULL DEFAULT '');
-   CREATE TABLE publish_posts (
-     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL, status TEXT NOT NULL, scheduled_at TEXT,
-     remote_id TEXT, error TEXT, results TEXT NOT NULL, sent_at INTEGER, checked_at INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-   CREATE INDEX publish_posts_status ON publish_posts(status);
-   CREATE TABLE publish_media (url TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), at INTEGER NOT NULL);`,
+  // Social Studio. Tokens and app secrets are encrypted; the key is a file beside the database, never in it.
+  `CREATE TABLE social_apps (platform TEXT PRIMARY KEY, client_id TEXT NOT NULL, secret TEXT NOT NULL, updated_at TEXT NOT NULL);
+   CREATE TABLE social_oauth (state TEXT PRIMARY KEY, go TEXT NOT NULL, cookie TEXT, user_id TEXT NOT NULL REFERENCES users(id), platform TEXT NOT NULL, verifier TEXT NOT NULL, at INTEGER NOT NULL);
+   CREATE TABLE social_brands (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, color INTEGER NOT NULL DEFAULT 0, tags TEXT NOT NULL DEFAULT '');
+   CREATE TABLE social_accounts (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), platform TEXT NOT NULL, remote_id TEXT NOT NULL,
+     name TEXT NOT NULL, handle TEXT NOT NULL, photo TEXT, brand_id TEXT REFERENCES social_brands(id) ON DELETE SET NULL,
+     scopes TEXT NOT NULL DEFAULT '', access TEXT NOT NULL, refresh TEXT, expires_at INTEGER, refresh_expires_at INTEGER,
+     meta TEXT NOT NULL DEFAULT '{}', extra TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'ok', error TEXT, paused INTEGER NOT NULL DEFAULT 0,
+     cooldown_until INTEGER, followers INTEGER, stats_at INTEGER NOT NULL DEFAULT 0, stats_error TEXT, refreshed_at INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+     UNIQUE (user_id, platform, remote_id));
+   CREATE TABLE social_media (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
+     width INTEGER, height INTEGER, duration REAL, alt TEXT NOT NULL DEFAULT '', ready INTEGER NOT NULL DEFAULT 0, keep INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+   CREATE INDEX social_media_user ON social_media(user_id, created_at);
+   CREATE TABLE social_series (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, made_to TEXT, updated_at TEXT NOT NULL);
+   CREATE TABLE social_posts (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL, status TEXT NOT NULL, scheduled_at INTEGER, tz TEXT NOT NULL,
+     series_id TEXT, by_whom TEXT NOT NULL DEFAULT 'person', edited INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+   CREATE INDEX social_posts_due ON social_posts(status, scheduled_at);
+   CREATE INDEX social_posts_user ON social_posts(user_id, scheduled_at);
+   CREATE TABLE social_deliveries (
+     id TEXT PRIMARY KEY, post_id TEXT NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE, user_id TEXT NOT NULL, account_id TEXT NOT NULL, platform TEXT NOT NULL, name TEXT NOT NULL,
+     status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '{}', remote_id TEXT, url TEXT, error TEXT, note TEXT,
+     started_at INTEGER, finished_at INTEGER, UNIQUE (post_id, account_id));
+   CREATE INDEX social_deliveries_next ON social_deliveries(status, next_at);
+   CREATE INDEX social_deliveries_account ON social_deliveries(account_id, finished_at);
+   CREATE TABLE social_templates (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL);
+   CREATE TABLE social_items (
+     account_id TEXT NOT NULL REFERENCES social_accounts(id) ON DELETE CASCADE, remote_id TEXT NOT NULL, url TEXT, text TEXT NOT NULL, at INTEGER NOT NULL, metrics TEXT NOT NULL, checked_at TEXT NOT NULL,
+     PRIMARY KEY (account_id, remote_id));
+   CREATE TABLE social_followers (account_id TEXT NOT NULL REFERENCES social_accounts(id) ON DELETE CASCADE, date TEXT NOT NULL, followers INTEGER NOT NULL, PRIMARY KEY (account_id, date));
+   CREATE TABLE social_events (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, at TEXT NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, post_id TEXT, account_id TEXT);
+   CREATE INDEX social_events_user ON social_events(user_id, id);
+   CREATE TABLE social_prefs (user_id TEXT PRIMARY KEY REFERENCES users(id), data TEXT NOT NULL);`,
 ];
 
 export function openDb(file: string): DB {

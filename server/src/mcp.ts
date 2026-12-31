@@ -12,6 +12,8 @@ import {
 import { allRecords, applyWithRules, ftsSearch, getRecord, type DB } from './db';
 import { eventsBetween } from './calendar';
 import { bearer, userForToken, type User } from './auth';
+import type { Social } from './social';
+import { socialTools } from './social/mcp';
 
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
 const fail = (s: string) => ({ content: [{ type: 'text' as const, text: s }], isError: true });
@@ -34,9 +36,9 @@ function fmtTask(t: Task, projects: Map<string, Project>, today: string): string
   return bits.join(' · ');
 }
 
-export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
+export function buildMcpServer(db: DB, user: User, baseUrl: string, social?: Social): McpServer {
   const server = new McpServer({ name: 'margin', version: '0.1.0' }, {
-    instructions: 'Margin is the user\'s task and notes app. Use list_tasks view=today for "what should I do today". Prefer add_task with natural `text` (e.g. "Call Ana tomorrow 3pm #Work p2"). Tasks created from notes link back to their source line. Destructive changes go to Trash and can be restored in the app.',
+    instructions: 'Margin is the user\'s task and notes app. Use list_tasks view=today for "what should I do today". Prefer add_task with natural `text` (e.g. "Call Ana tomorrow 3pm #Work p2"). Tasks created from notes link back to their source line. Destructive changes go to Trash and can be restored in the app. Social Studio posts can only be saved as drafts here: the user reviews, schedules and publishes them in Margin.',
   });
   const run = (ops: Op[]) => {
     const r = applyWithRules(db, user.id, ops, user.tz);
@@ -469,10 +471,11 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string): McpServer {
     return text(`Created ${items.length} linked task(s)${skipped ? `; ${skipped} already linked` : ''}:\n${preview}`);
   });
 
+  if (social) socialTools(server, social, user, baseUrl);
   return server;
 }
 
-export function mcpHandler(db: DB, publicUrl: () => string) {
+export function mcpHandler(db: DB, publicUrl: () => string, social?: Social) {
   return async (req: Request, res: Response) => {
     const token = (req.params as any).token || bearer(req) || (typeof req.query.token === 'string' ? req.query.token : null);
     const found = userForToken(db, token);
@@ -484,7 +487,7 @@ export function mcpHandler(db: DB, publicUrl: () => string) {
       res.status(405).setHeader('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
       return;
     }
-    const server = buildMcpServer(db, found.user, publicUrl());
+    const server = buildMcpServer(db, found.user, publicUrl(), social);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       transport.close();

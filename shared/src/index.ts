@@ -16,4 +16,5 @@ export * from './routines';
 export * from './groups';
 export * from './boards';
 export * from './rules';
-export * from './publish';
+export * from './social';
+export * from './insights';
