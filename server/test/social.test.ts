@@ -222,11 +222,26 @@ describe('library', () => {
     expect((await request(app).get(url)).body.length).toBe(JPG.length); expect((await request(app).get(url.replace(/\.(\w)([\w-]+)\/media/, (_, a, b) => `.${a === 'A' ? 'B' : 'A'}${b}/media`))).status).toBe(404);
     expect((await request(app).get(url).set('Range', 'bytes=0-9')).status).toBe(206); now += 3 * 24 * HOUR; expect((await request(app).get(url)).status).toBe(404);
   });
-  it('keeps what’s needed and clears the rest a week after posting', async () => {
+  it('clears a file a day after every account confirmed the post', async () => {
     const { id } = await upload('p.jpg', 'image/jpeg', JPG); await save(at(HOUR), { media: [id] });
     expect((await request(app).delete(`/api/social/media/${id}`).set(auth)).status).toBe(409);
-    await wait(2 * HOUR); expect((await one()).status).toBe('posted'); now += 6 * 24 * HOUR; social.media.sweep(); expect((await get()).media[0].ready).toBe(true);
-    now += 2 * 24 * HOUR; social.media.sweep(); expect((await get()).media[0]).toMatchObject({ ready: false, url: null }); expect(fs.existsSync(path.join(dir, 'social', id))).toBe(false);
+    await wait(2 * HOUR); expect((await one()).status).toBe('posted'); now += 21 * HOUR; social.media.sweep(); expect((await get()).media[0].ready).toBe(true);
+    now += 4 * HOUR; social.media.sweep(); expect((await get()).media[0]).toMatchObject({ ready: false, url: null }); expect(fs.existsSync(path.join(dir, 'social', id))).toBe(false);
+  });
+  it('keeps a file that another post still needs, was kept on purpose, or was never used this week', async () => {
+    const a = (await upload('a.jpg', 'image/jpeg', JPG)).id, b = (await upload('b.jpg', 'image/jpeg', JPG)).id, c = (await upload('c.jpg', 'image/jpeg', JPG)).id, there = async () => Object.fromEntries((await get()).media.map((m: any) => [m.name, m.ready]));
+    await request(app).patch(`/api/social/media/${b}`).set(auth).send({ keep: true }); await save(at(HOUR), { media: [a, b] }, 'post-0001'); await save(at(4 * 24 * HOUR), { media: [a] }, 'post-0002');
+    await wait(2 * HOUR); now += 2 * 24 * HOUR; social.media.sweep(); expect(await there()).toEqual({ 'a.jpg': true, 'b.jpg': true, 'c.jpg': true });
+    await wait(2 * 24 * HOUR); now += 25 * HOUR; social.media.sweep(); expect(await there()).toEqual({ 'a.jpg': false, 'b.jpg': true, 'c.jpg': true });
+    now += 4 * 24 * HOUR; social.media.sweep(); expect(await there()).toEqual({ 'a.jpg': false, 'b.jpg': true, 'c.jpg': false }); expect(c).toBeTruthy();
+  });
+  it('keeps a file for two weeks when one account failed or couldn’t confirm', async () => {
+    for (const mode of ['refuse', 'lost-unknown'] as const) {
+      const { id } = await upload(`${mode}.jpg`, 'image/jpeg', JPG), post = `post-${mode}`, ready = async () => (await get()).media.find((m: any) => m.id === id).ready;
+      if (mode === 'refuse') net.mode = 'refuse'; else { net.mode = 'lost-after'; net.settle = 'unknown'; }
+      await save(at(MIN), { media: [id] }, post); await wait(2 * MIN); for (let i = 0; i < 12; i++) await wait(5 * MIN); expect((await one(post)).deliveries[0].status).toBe(mode === 'refuse' ? 'failed' : 'unsure');
+      now += 13 * 24 * HOUR - HOUR; social.media.sweep(); expect(await ready()).toBe(true); now += 2 * 24 * HOUR; social.media.sweep(); expect(await ready()).toBe(false);
+    }
   });
 });
 

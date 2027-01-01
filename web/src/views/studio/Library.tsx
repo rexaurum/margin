@@ -13,7 +13,7 @@ function Library({ d }: { d: StudioData }) {
       <div className="row" style={{ margin: '14px 0 10px' }}><div className="seg" role="group" aria-label="Show">{[['', 'All'], ['image', 'Pictures'], ['video', 'Videos']].map(([k, l]) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>)}</div><span className="muted small">{mbs(d.space.used)} used, {mbs(d.space.left)} left</span></div>
       {uploads.view}
       {list.length ? <ul className="st-grid">{list.map((x) => <li key={x.id}><button onClick={() => setOpen(x.id)}><Thumb m={x} />{x.keep && <em>Kept</em>}<span>{x.name}</span></button></li>)}</ul> : <p className="empty">Pictures and videos for your posts live here.</p>}
-      <p className="small muted">Files clear out a week after they’ve posted, so your small server doesn’t fill up. Choose “Always keep” for ones you reuse, and hold on to your own originals.</p>
+      <p className="small muted">A file clears out a day after every account has confirmed its post, so there’s room for the next ones. If one failed, it stays two weeks. Choose “Always keep” for files you reuse, and hold on to your own originals.</p>
       {m && <Sheet title={m.name} onClose={() => setOpen(null)}>
         {m.kind === 'video' ? <video className="st-full" src={mediaUrl(m.url) || undefined} poster={mediaUrl(m.poster) || undefined} controls playsInline /> : <img className="st-full" src={mediaUrl(m.url) || undefined} alt={m.alt} />}
         <p className="muted small">{[m.width && `${m.width} × ${m.height}`, m.duration && `${Math.round(m.duration)} seconds`, mbs(m.size), used && `in ${used} post${used === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</p>
