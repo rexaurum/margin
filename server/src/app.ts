@@ -10,6 +10,7 @@ import { createPush } from './push';
 import type { createBackup } from './backup';
 import { createCalendar } from './calendar';
 import { createSocial, type Social } from './social';
+import { privacyPage, termsPage } from './legal';
 
 export interface AppOptions { db: DB; webDir?: string; publicUrl?: string; allowSignup?: boolean; push?: ReturnType<typeof createPush>; calendar?: ReturnType<typeof createCalendar>; social?: Social; backup?: ReturnType<typeof createBackup> }
 
@@ -139,6 +140,11 @@ export function createApp({ db, webDir, publicUrl, allowSignup, push = createPus
   const mcp = mcpHandler(db, () => publicUrl || '', social);
   app.all('/mcp', json, mcp);
   app.all('/mcp/:token', json, mcp);
+
+  // --- public pages -------------------------------------------------------
+  for (const [at, html] of [['/privacy', privacyPage], ['/terms', termsPage]]) {
+    app.get(at, (_req, res) => { res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'`); res.type('html').send(html); });
+  }
 
   // --- web app ------------------------------------------------------------
   if (webDir && fs.existsSync(webDir)) {
