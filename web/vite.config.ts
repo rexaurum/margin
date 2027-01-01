@@ -31,7 +31,7 @@ export default defineConfig({
         importScripts: ['/push-sw.js'],
         globIgnores: ['push-sw.js'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api/, /^\/mcp/],
+        navigateFallbackDenylist: [/^\/api/, /^\/mcp/, /^\/privacy$/, /^\/terms$/],
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
       },
     }),

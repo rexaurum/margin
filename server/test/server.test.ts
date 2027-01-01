@@ -25,6 +25,15 @@ describe('server', () => {
     expect((await request(app).get('/api/sync/pull')).status).toBe(401);
   });
 
+  it('shows the privacy and terms pages without signing in', async () => {
+    for (const [at, words] of [['/privacy', 'Privacy policy'], ['/terms', 'Terms of service']]) {
+      const r = await request(app).get(at);
+      expect(r.status).toBe(200);
+      expect(r.type).toBe('text/html');
+      expect(r.text).toContain(`<h1>${words}</h1>`);
+    }
+  });
+
   it('applies pushed ops exactly once', async () => {
     const ops = [
       { t: 'put', kind: 'task', id: 't_inv', opId: 'o1', at: at(), fields: { title: 'Send invoice', date: '2026-12-04', time: '09:00', tz: 'Australia/Sydney', recurrence: { freq: 'week', interval: 1, byDay: [5], mode: 'fixed', anchor: '2026-12-04', text: 'every Friday' }, priority: 1, labels: ['finance'] } },
