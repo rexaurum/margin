@@ -12,7 +12,7 @@ function Media({ list, ratio, fit = 'cover' }: { list: LibraryItem[]; ratio: str
   if (!m) return null;
   return (
     <div className="pv-media" style={{ aspectRatio: ratio }}>
-      {m.kind === 'video' ? <video key={m.id} src={mediaUrl(m.url) || undefined} poster={mediaUrl(m.poster) || undefined} style={{ objectFit: fit }} controls playsInline muted preload="none" /> : <img src={mediaUrl(m.url || m.poster) || undefined} alt={m.alt || ''} style={{ objectFit: fit }} />}
+      {m.kind === 'video' && m.url ? <video key={m.id} src={mediaUrl(m.url) || undefined} poster={mediaUrl(m.poster) || undefined} style={{ objectFit: fit }} controls playsInline muted preload="none" /> : <img src={mediaUrl(m.url || m.poster) || undefined} alt={m.alt || ''} style={{ objectFit: fit }} />}
       {list.length > 1 && <div className="pv-dots"><button aria-label="Previous" disabled={!i} onClick={() => setAt(i - 1)}><I.back width={16} height={16} /></button><span>{i + 1} of {list.length}</span><button aria-label="Next" disabled={i === list.length - 1} onClick={() => setAt(i + 1)}><I.back width={16} height={16} style={{ transform: 'scaleX(-1)' }} /></button></div>}
     </div>
   );

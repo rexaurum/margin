@@ -9,6 +9,8 @@ import { Router, json as jsonBody, type Request } from 'express';
 import type { SocialMedia } from '@margin/shared';
 import type { DB } from '../db';
 import type { AuthedRequest } from '../auth';
+import type { DriveFile, DriveSource } from './drive';
+import { SocialError } from './http';
 import type { Vault } from './vault';
 
 const MB = 1024 * 1024, DAY = 86400_000;
@@ -18,9 +20,10 @@ export const TYPES: Record<string, { kind: 'image' | 'video'; ext: string }> = {
 const VARIANTS = ['small', 'poster'] as const;
 export type Variant = (typeof VARIANTS)[number] | '';
 
-interface Row { id: string; user_id: string; name: string; kind: 'image' | 'video'; mime: string; size: number; width: number | null; height: number | null; duration: number | null; alt: string; ready: number; keep: number; gone: number; created_at: string }
+interface Row { id: string; user_id: string; name: string; kind: 'image' | 'video'; mime: string; size: number; width: number | null; height: number | null; duration: number | null; alt: string; ready: number; keep: number; gone: number; created_at: string; source: string | null }
 export interface MediaFile extends SocialMedia { file(variant?: Variant): string; has(variant: Variant): boolean }
-export interface MediaView extends SocialMedia { url: string | null; poster: string | null; got: number }
+/** drive: it stays in Google Drive, at this address. batch: which request it came with */
+export interface MediaView extends SocialMedia { url: string | null; poster: string | null; got: number; drive: { link: string | null; batch: string } | null }
 
 /** the first bytes have to match what it says it is */
 export function sniff(b: Buffer): string | null {
@@ -31,7 +34,8 @@ export function sniff(b: Buffer): string | null {
   return null;
 }
 
-export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: string; limitMb: number; now: () => number; free?: () => number }) {
+export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: string; limitMb: number; now: () => number; free?: () => number; fetchDrive?: (uid: string, s: DriveSource, name: string, size: number, to: string) => Promise<void> }) {
+  const from = (r: Row) => (r.source ? (JSON.parse(r.source) as DriveSource) : null);
   const file = (id: string, v: Variant = '') => path.join(o.dir, v ? `${id}.${v}` : id);
   const size = (f: string) => { try { return fs.statSync(f).size; } catch { return 0; } };
   const get = (uid: string, id: string) => db.prepare('SELECT * FROM social_media WHERE id=? AND user_id=?').get(id, uid) as Row | undefined;
@@ -46,9 +50,9 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
   /** an address that works without signing in, for this one file, until it expires */
   const address = (r: { id: string; mime: string }, v: Variant, ms: number) => { const until = Math.ceil((o.now() + ms) / DAY) * DAY; return `/api/social/file/${link(r.id, v, until)}/${v ? 'picture.jpg' : `media.${TYPES[r.mime]?.ext || 'bin'}`}`; };
   const base = (r: Row): SocialMedia => ({ id: r.id, name: r.name, kind: r.kind, mime: r.mime, size: r.size, width: r.width, height: r.height, duration: r.duration, alt: r.alt, ready: !!r.ready && !r.gone, keep: !!r.keep, createdAt: r.created_at });
-  const view = (r: Row): MediaView => ({ ...base(r), url: r.ready && !r.gone ? address(r, '', DAY) : null, poster: size(file(r.id, 'poster')) ? address(r, 'poster', DAY) : null, got: r.ready ? r.size : size(file(r.id)) });
+  const view = (r: Row): MediaView => ({ ...base(r), url: r.ready && !r.gone && !r.source ? address(r, '', DAY) : null, poster: size(file(r.id, 'poster')) ? address(r, 'poster', DAY) : null, got: r.ready ? r.size : size(file(r.id)), drive: r.source ? { link: from(r)!.link, batch: from(r)!.batch } : null });
   const list = (uid: string) => (db.prepare('SELECT * FROM social_media WHERE user_id=? ORDER BY created_at DESC LIMIT 1000').all(uid) as Row[]).map(view);
-  const pick = (uid: string, ids: string[]): MediaFile[] => ids.map((id) => get(uid, id)).filter((r): r is Row => !!r).map((r) => ({ ...base(r), ready: !!r.ready && !r.gone && size(file(r.id)) === r.size, file: (v: Variant = '') => file(r.id, v), has: (v: Variant) => size(file(r.id, v)) > 0 }));
+  const pick = (uid: string, ids: string[]): MediaFile[] => ids.map((id) => get(uid, id)).filter((r): r is Row => !!r).map((r) => ({ ...base(r), ready: !!r.ready && !r.gone && (!!r.source || size(file(r.id)) === r.size), file: (v: Variant = '') => file(r.id, v), has: (v: Variant) => size(file(r.id, v)) > 0 }));
   const publicAddress = (m: SocialMedia, v: Variant = '') => (o.publicUrl?.startsWith('https://') ? o.publicUrl + address(m, v, 2 * DAY) : null);
 
   const inUse = (id: string) => !!db.prepare(`SELECT 1 FROM social_posts WHERE status IN ('draft','scheduled','publishing','missed') AND instr(data, ?) UNION ALL SELECT 1 FROM social_templates WHERE instr(data, ?) UNION ALL SELECT 1 FROM social_series WHERE active=1 AND instr(data, ?) LIMIT 1`).get(id, id, id);
@@ -62,12 +66,52 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
       if (!r.ready) { if (age > 6 * 3600_000 && !moving(r)) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); n++; } continue; }
       if (inUse(r.id)) continue;
       const last = db.prepare(`SELECT MAX(d.finished_at) AS at, MAX(p.status<>'posted') AS bad FROM social_posts p JOIN social_deliveries d ON d.post_id=p.id WHERE instr(p.data, ?)`).get(r.id) as { at: number | null; bad: number | null };
-      if (last.at ? now - last.at < (last.bad ? 14 : 1) * DAY : age < 7 * DAY) continue;
+      // one from Drive takes no room, so it stays on hand for a while
+      if (r.source ? now - (last.at || Date.parse(r.created_at)) < 60 * DAY : last.at ? now - last.at < (last.bad ? 14 : 1) * DAY : age < 7 * DAY) continue;
       erase(r.id, false); db.prepare('UPDATE social_media SET gone=1 WHERE id=?').run(r.id); n++;
     }
     for (const r of db.prepare('SELECT * FROM social_media WHERE gone=1').all() as Row[]) if (now - Date.parse(r.created_at) > 200 * DAY) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); }
     return n;
   }
+
+  // --- videos that live in Google Drive -----------------------------------------
+  /** the same file chosen again is the same item, unless it has changed since */
+  function addDrive(uid: string, f: DriveFile) {
+    const old = (db.prepare('SELECT * FROM social_media WHERE user_id=? AND gone=0 AND source IS NOT NULL').all(uid) as Row[]).find((r) => { const s = from(r)!; return s.file === f.source.file && s.md5 === f.source.md5; }), id = old?.id || crypto.randomUUID();
+    if (old) db.prepare('UPDATE social_media SET source=?, width=COALESCE(?, width), height=COALESCE(?, height), duration=COALESCE(?, duration) WHERE id=?').run(JSON.stringify(f.source), f.width, f.height, f.duration, id);
+    else db.prepare('INSERT INTO social_media (id,user_id,name,kind,mime,size,width,height,duration,ready,created_at,source) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)').run(id, uid, f.name, 'video', f.mime, f.size, f.width, f.height, f.duration, new Date(o.now()).toISOString(), JSON.stringify(f.source));
+    if (f.poster) try { fs.mkdirSync(o.dir, { recursive: true }); fs.writeFileSync(file(id, 'poster'), f.poster); } catch (e) { console.error('[margin] social still failed', (e as Error).message); }
+  }
+  let line: Promise<unknown> = Promise.resolve();
+  const coming = new Map<string, Promise<void>>();
+  /** borrow what a post needs from Drive, one file at a time so the disk and memory stay small */
+  async function bring(files: MediaFile[]): Promise<void> {
+    for (const { id } of files) {
+      const r = db.prepare('SELECT * FROM social_media WHERE id=?').get(id) as Row | undefined, s = r && from(r);
+      if (!r || !s || size(file(id)) === r.size) continue;
+      const go = async () => {
+        if (size(file(id)) === r.size) return;
+        fs.mkdirSync(o.dir, { recursive: true });
+        if (free() - RESERVE - promised() < r.size) throw new SocialError('busy', `Your server has no room to fetch ${r.name} from Google Drive right now.`);
+        await o.fetchDrive!(r.user_id, s, r.name, r.size, file(id));
+      };
+      let p = coming.get(id);
+      if (!p) { p = line.then(go); line = p.catch(() => {}); coming.set(id, p); p.catch(() => {}).finally(() => coming.delete(id)); }
+      await p;
+    }
+  }
+  /** remove borrowed copies as soon as no post is being sent with them */
+  function giveBack(): number {
+    let n = 0;
+    for (const { id } of db.prepare('SELECT id FROM social_media WHERE source IS NOT NULL').all() as { id: string }[]) {
+      if (coming.has(id) || !size(file(id)) || db.prepare(`SELECT 1 FROM social_posts WHERE status='publishing' AND instr(data, ?)`).get(id)) continue;
+      fs.rmSync(file(id), { force: true }); n++;
+    }
+    return n;
+  }
+  const drives = (ids: string[]) => ids.map((id) => db.prepare('SELECT * FROM social_media WHERE id=? AND gone=0 AND source IS NOT NULL').get(id) as Row | undefined).filter((r): r is Row => !!r).map((r) => ({ id: r.id, name: r.name, source: from(r)! }));
+  /** how many of someone's waiting posts need videos from this Drive */
+  const needs = (uid: string, drive: string) => { const ids = (db.prepare('SELECT * FROM social_media WHERE user_id=? AND gone=0 AND source IS NOT NULL').all(uid) as Row[]).filter((r) => from(r)!.drive === drive).map((r) => r.id); return (db.prepare(`SELECT data FROM social_posts WHERE user_id=? AND status IN ('scheduled','publishing') UNION ALL SELECT data FROM social_series WHERE user_id=? AND active=1`).all(uid, uid) as { data: string }[]).filter((p) => ids.some((id) => p.data.includes(id))).length; };
 
   // --- routes (signed in; mounted by index.ts) --------------------------------
   const router = Router(), json = jsonBody({ limit: '20kb' }), uid = (r: Request) => (r as AuthedRequest).user.id;
@@ -88,7 +132,7 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
   /** the next piece; `at` is how much the device believes has arrived */
   router.put('/:id/data', (req, res) => {
     const r = get(uid(req), req.params.id);
-    if (!r || r.gone) return res.status(404).json({ error: 'Start this upload again.' });
+    if (!r || r.gone || r.source) return res.status(404).json({ error: 'Start this upload again.' });
     const have = size(file(r.id));
     if (r.ready || Number(req.query.at) !== have || busy.has(r.id)) { req.resume(); return res.status(409).json({ got: have, ready: !!r.ready, error: 'Carry on from here.' }); }
     busy.add(r.id);
@@ -155,6 +199,6 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
     if (!r || !size(file(id, variant)) || (!variant && !r.ready)) return null;
     return { path: path.resolve(file(id, variant)), mime: variant ? 'image/jpeg' : r.mime };
   };
-  return { router, list, view, get, pick, publicAddress, serve, sweep, space, inUse };
+  return { router, list, view, get, pick, publicAddress, serve, sweep, space, inUse, addDrive, bring, giveBack, drives, needs };
 }
 export type Media = ReturnType<typeof createMedia>;

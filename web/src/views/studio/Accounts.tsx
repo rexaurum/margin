@@ -5,7 +5,7 @@ import { toast } from '../../data/store';
 import { studio, type AppSetup, type StudioData } from '../../data/social';
 import { I } from '../../ui/icons';
 import { Menu } from '../../ui/Menu';
-import { Badge, byBrand, Gate, newId, plural, say, Sheet, Tabs, when } from './common';
+import { Badge, byBrand, Gate, newId, plural, say, Sheet, Tabs, useDrive, when } from './common';
 
 export function StudioAccountsPage() { return <Gate>{(d) => <Accounts d={d} />}</Gate>; }
 
@@ -22,6 +22,7 @@ const GUIDE: Partial<Record<Platform, Guide>> = {
 };
 
 function Accounts({ d }: { d: StudioData }) {
+  const drive = useDrive(d, () => toast('Added to your library')), ended = d.drive.accounts.some((a) => a.status !== 'ok');
   const waiting = useRef(false), [setup, setSetup] = useState<Platform | 'ai' | null>(null), [sky, setSky] = useState(false), [brand, setBrand] = useState<SocialBrand | null>(null), [log, setLog] = useState<SocialEvent[] | null>(null);
   useEffect(() => { // signing in happens in another tab: look again on the way back
     const back = () => { if (document.visibilityState === 'visible' && waiting.current) studio.load(); };
@@ -48,6 +49,13 @@ function Accounts({ d }: { d: StudioData }) {
       <h2 className="group-title" style={{ marginTop: 28 }}>Connect an account</h2>
       <ul className="pub-list">{PLATFORMS.map((p) => <li key={p} className="pub-acc"><Badge p={p} /><span className="grow"><span className="title">{platformName(p)}</span><span className="small muted">{p === 'bluesky' ? 'Uses an app password. Nothing to set up.' : d.ready[p] ? 'Ready to connect' : 'Needs a one-time setup'}</span></span>{d.owner && p !== 'bluesky' && d.ready[p] && <button className="btn ghost" onClick={() => setSetup(p)}>Setup</button>}<button className={`btn${d.ready[p] ? ' primary' : ''}`} aria-label={`${d.ready[p] ? 'Connect' : 'Set up'} ${platformName(p)}`} onClick={() => connect(p)}>{d.ready[p] ? 'Connect' : 'Set up'}</button></li>)}</ul>
       <p className="muted small">You sign in on the platform’s own page; Margin never sees that password. Repeat for every page or channel. Access is encrypted on your server and never sent to this device.</p>
+
+      <h2 className="group-title" style={{ marginTop: 28 }}>Google Drive</h2>
+      <p className="small">Keep your videos in Google Drive instead of on your Margin server. You choose them in Google’s own window, and Margin can open only the ones you choose.</p>
+      {d.drive.accounts.length > 0 && <ul className="pub-list">{d.drive.accounts.map((a) => <li key={a.id} className="pub-acc"><I.cloud /><span className="grow"><span className="title">{a.email}</span><span className={`small ${a.status === 'ok' ? 'muted' : 'late'}`}>{a.status === 'ok' ? 'Connected' : `${a.error} Choose videos once more to connect it again.`}</span></span><Menu label={`Options for ${a.email}`}><button className="danger" onClick={() => { if (confirm(`Disconnect ${a.email}? Your videos stay in Google Drive, but Margin can’t send them until you connect it again.`)) studio.forgetDrive(a.id).catch(say); }}>Disconnect</button></Menu></li>)}</ul>}
+      {drive.view}
+      {!drive.busy && <div className="row" style={{ marginTop: 12 }}><button className={`btn${d.drive.ready && (ended || !d.drive.accounts.length) ? ' primary' : ''}`} onClick={() => drive.add()}>{ended ? 'Connect again' : d.drive.accounts.length ? 'Choose videos' : 'Connect and choose videos'}</button>{d.drive.accounts.length > 0 && <button className="btn ghost" onClick={() => drive.add(true)}>Use another Google account</button>}</div>}
+      <p className="muted small">{!d.drive.ready ? 'Set up YouTube first: Google Drive uses the same Google app. ' : ''}{d.owner && <>Before the first time, turn on two things in the Google project you made for YouTube: the <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Drive API</a> and the <a href="https://console.cloud.google.com/apis/library/picker.googleapis.com" target="_blank" rel="noreferrer">Google Picker API</a>. Both are free.</>}</p>
 
       <h2 className="group-title" style={{ marginTop: 28 }}>Preferences</h2>
       {([['onPosted', 'Tell me when a post goes out'], ['onFailed', 'Tell me when something needs a look'], ['xStats', 'Read numbers from X (it charges about US$0.001 a post, once a day)']] as const).map(([k, l]) => <label key={k} className="tick-row"><input type="checkbox" checked={d.prefs[k]} onChange={(e) => studio.setPrefs({ ...d.prefs, [k]: e.target.checked }).catch(say)} /> {l}</label>)}
