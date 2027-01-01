@@ -24,7 +24,7 @@ export const privacyPage = shell('Privacy policy', `<h1>Privacy policy</h1><p cl
 <p>Margin uses YouTube API Services to upload your videos and read your channel’s public numbers. The <a href="https://policies.google.com/privacy">Google Privacy Policy</a> applies to what Google handles. Margin’s use of information received from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements. You can end Margin’s access at any time in your <a href="https://myaccount.google.com/connections">Google account</a>.</p>
 <h2 id="delete">How long it’s kept, and deleting it</h2><ul>
 <li><strong>A social account:</strong> in Margin, open Social Studio → Accounts, choose the account’s menu, then Disconnect. Its access and its numbers are deleted straight away. Posts you wrote in Margin stay, with a note of where they went, until you delete them. You can also remove Margin in the platform’s own settings.</li>
-<li><strong>Pictures and videos for posts:</strong> removed about a week after the post goes out, unless you choose to keep them.</li>
+<li><strong>Pictures and videos for posts:</strong> removed about a day after every account confirms the post, or about two weeks after if one doesn’t. Files never used in a post go after about a week. You can choose to keep any of them.</li>
 <li><strong>Tasks and notes:</strong> deleting one moves it to Trash, where it can be restored. Ask below to have them erased for good.</li>
 <li><strong>Activity log for social posts:</strong> up to 120 days.</li>
 <li><strong>Everything else:</strong> kept until you delete it or ask for it to be deleted.</li>

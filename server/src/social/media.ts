@@ -53,16 +53,16 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
 
   const inUse = (id: string) => !!db.prepare(`SELECT 1 FROM social_posts WHERE status IN ('draft','scheduled','publishing','missed') AND instr(data, ?) UNION ALL SELECT 1 FROM social_templates WHERE instr(data, ?) UNION ALL SELECT 1 FROM social_series WHERE active=1 AND instr(data, ?) LIMIT 1`).get(id, id, id);
   const erase = (id: string, all: boolean) => { for (const v of all ? ['', ...VARIANTS] : ['', 'small']) fs.rmSync(file(id, v as Variant), { force: true }); };
-  /** clear what has served its purpose: a week after it was last needed (two if something failed) */
+  /** clear what has served its purpose: a day after every account confirmed the post, two weeks if any didn't, a week if never used */
   function sweep(): number {
     let n = 0;
     const now = o.now();
     for (const r of db.prepare('SELECT * FROM social_media WHERE gone=0 AND keep=0').all() as Row[]) {
       const age = now - Date.parse(r.created_at);
       if (!r.ready) { if (age > 6 * 3600_000 && !moving(r)) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); n++; } continue; }
-      if (age < 7 * DAY || inUse(r.id)) continue;
+      if (inUse(r.id)) continue;
       const last = db.prepare(`SELECT MAX(d.finished_at) AS at, MAX(p.status<>'posted') AS bad FROM social_posts p JOIN social_deliveries d ON d.post_id=p.id WHERE instr(p.data, ?)`).get(r.id) as { at: number | null; bad: number | null };
-      if (last.at && now - last.at < (last.bad ? 14 : 7) * DAY) continue;
+      if (last.at ? now - last.at < (last.bad ? 14 : 1) * DAY : age < 7 * DAY) continue;
       erase(r.id, false); db.prepare('UPDATE social_media SET gone=1 WHERE id=?').run(r.id); n++;
     }
     for (const r of db.prepare('SELECT * FROM social_media WHERE gone=1').all() as Row[]) if (now - Date.parse(r.created_at) > 200 * DAY) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); }

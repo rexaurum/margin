@@ -93,7 +93,7 @@ Write a post once and send it to Facebook Pages, Instagram, Threads, YouTube (an
 
 Facebook, Instagram, Threads and Pinterest fetch your media from Margin, so `MARGIN_PUBLIC_URL` must be a public https address.
 
-**The library** holds pictures and videos for posts only; tasks and notes still have no attachments. Files clear out a week after they've posted (two if something failed) unless you choose *Always keep*. Keep your originals.
+**The library** holds pictures and videos for posts only; tasks and notes still have no attachments. A file clears out a day after every account has confirmed its post, or after two weeks if any account failed or couldn't confirm. One that's never used goes after a week. Choose *Always keep* for ones you reuse. Keep your originals.
 
 **Writing help** works through your connected assistant for free, or in the composer with your own Anthropic key.
 
@@ -123,7 +123,7 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 ## Tests
 
 ```bash
-npm test                     # 181 unit/integration tests (Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 189 unit/integration tests (Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
