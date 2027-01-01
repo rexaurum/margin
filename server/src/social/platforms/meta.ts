@@ -9,7 +9,7 @@ const FB = 'https://graph.facebook.com/v25.0', TH = 'https://graph.threads.net/v
 const explain: Explain = (r: Reply) => {
   const e = r.data?.error;
   if (!e || typeof e !== 'object') return null;
-  const text = String(e.error_user_msg || e.message || '').slice(0, 300), code = Number(e.code);
+  const text = String(e.error_user_msg || e.message || '').replace(/\s*Refer to https?:.*$/s, '').slice(0, 300), code = Number(e.code);
   if (code === 190 || code === 102) return new SocialError('auth', 'Meta no longer accepts Margin’s access to this account.');
   if ([4, 17, 32, 613, 80001, 80002].includes(code)) return new SocialError('rate', 'Meta asked Margin to slow down.', 30 * MIN);
   if (code === 9 || Number(e.error_subcode) === 2207042) return new SocialError('rate', 'This account reached its posting limit for the day.', 3 * 60 * MIN);
@@ -112,7 +112,12 @@ export const facebook: PlatformApi = {
   canStats: () => true,
   async stats(c, a) {
     const page = await ask(c, `${FB}/${a.remoteId}`, a.token, { query: { fields: 'followers_count' } });
-    const d = await ask(c, `${FB}/${a.remoteId}/published_posts`, a.token, { query: { fields: 'id,message,created_time,permalink_url,shares,comments.limit(0).summary(true),reactions.limit(0).summary(true)', limit: 25 } });
+    // comments belong to the people who wrote them, so Facebook guards them with a permission Margin doesn't ask for; reactions may follow.
+    // One refused field refuses the whole list: leave it out and keep the rest.
+    let d: any;
+    for (const [i, extra] of [',reactions.limit(0).summary(true),comments.limit(0).summary(true)', ',reactions.limit(0).summary(true)', ''].entries()) {
+      try { d = await ask(c, `${FB}/${a.remoteId}/published_posts`, a.token, { query: { fields: `id,message,created_time,permalink_url,shares${extra}`, limit: 25 } }); break; } catch (e) { if (!(e instanceof SocialError) || e.kind !== 'refused' || i === 2) throw e; }
+    }
     let insights = true;
     const items: ReadItem[] = [];
     for (const p of d.data || []) {

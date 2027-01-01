@@ -195,6 +195,16 @@ describe('reading numbers', () => {
   });
 });
 
+describe('Facebook numbers without every permission', () => {
+  const no = (p: string): Reply => ({ status: 403, json: { error: { code: 10, type: 'OAuthException', message: `(#10) This endpoint requires the '${p}' permission or the 'Page Public Content Access' feature. Refer to https://developers.facebook.com/docs/apps/review/login-permissions#manage-pages and https://developers.facebook.com/docs/apps/review/feature#reference-PAGES_ACCESS for details.` } } });
+  const run = (refuse: RegExp) => { const w = world('facebook', (s) => { if (s.path.endsWith('/insights')) return { json: { data: [{ name: 'post_media_view', values: [{ value: 90 }] }] } }; if (!s.path.endsWith('/published_posts')) return { json: { followers_count: 125 } }; const f = s.url.searchParams.get('fields')!; return refuse.test(f) ? no('pages_read_user_content') : { json: { data: [{ id: '1', message: 'm', created_time: '2026-12-01T00:00:00+0000', shares: { count: 2 }, ...(f.includes('reactions') ? { reactions: { summary: { total_count: 4 } } } : {}) }] } }; }); return { w, got: w.api.stats!(w.job, w.job.account, []) }; };
+  it('keeps the rest when comments are refused', async () => {
+    const { w, got } = run(/comments/); expect(await got).toMatchObject({ followers: 125, items: [{ remoteId: '1', metrics: { views: 90, likes: 4, comments: null, shares: 2 } }] }); expect(w.seen.filter((s) => s.path.endsWith('/published_posts')).length).toBe(2);
+  });
+  it('keeps the rest when reactions are refused too', async () => { expect((await run(/reactions|comments/).got).items[0].metrics).toMatchObject({ views: 90, likes: null, comments: null, shares: 2 }); });
+  it('says why, without the web addresses, when the posts themselves are refused', async () => { const e = await run(/./).got.catch((x) => x); expect(e).toMatchObject({ kind: 'refused' }); expect(e.message).toContain('pages_read_user_content'); expect(e.message).not.toContain('http'); });
+});
+
 describe('connecting', () => {
   it('Instagram signs in on Facebook’s page, and asks for Pages a portfolio owns', () => {
     const u = new URL(APIS.instagram.authorize!({ app: { id: 'APP', secret: 'S', options: {} }, redirect: 'https://margin.test/cb', state: 'ST', challenge: 'C' })); expect(u.hostname).toBe('www.facebook.com');
