@@ -39,7 +39,7 @@ async function fbDone(j: Job): Promise<Outcome> {
 
 export const facebook: PlatformApi = {
   platform: 'facebook',
-  authorize: ({ app, redirect, state }) => query('https://www.facebook.com/v25.0/dialog/oauth', { client_id: app.id, redirect_uri: redirect, state, response_type: 'code', scope: 'pages_show_list,pages_read_engagement,pages_manage_posts,read_insights' }),
+  authorize: ({ app, redirect, state }) => query('https://www.facebook.com/v25.0/dialog/oauth', { client_id: app.id, redirect_uri: redirect, state, response_type: 'code', scope: 'pages_show_list,pages_read_engagement,pages_manage_posts,read_insights,business_management' }),
   async exchange(c, { app, redirect, code }) {
     const get = async (q: Record<string, string>) => good(await c.http(`${FB}/oauth/access_token`, { form: { client_id: app.id, client_secret: app.secret, ...q } }), explain).data.access_token as string;
     const long = await get({ grant_type: 'fb_exchange_token', fb_exchange_token: await get({ redirect_uri: redirect, code }) });
