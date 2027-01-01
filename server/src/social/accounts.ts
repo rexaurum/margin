@@ -18,6 +18,8 @@ export type Log = (userId: string, level: 'info' | 'warn' | 'error', text: strin
 interface Deps { db: DB; vault: Vault; http: Http; now: () => number; apis: Record<Platform, PlatformApi>; log: Log; notify: (userId: string, n: { title: string; body: string; tag: string; url: string }) => void }
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('base64url');
 const HOUR = 3600_000, DAY = 24 * HOUR;
+/** Instagram signs in through the Facebook app, so the two share one setup */
+export const appHome = (p: Platform): Platform => (p === 'instagram' ? 'facebook' : p);
 
 export function createAccounts(d: Deps) {
   const { db, vault, now } = d, ctx = { http: d.http, now };
@@ -25,14 +27,15 @@ export function createAccounts(d: Deps) {
   const rows = (uid: string) => db.prepare('SELECT * FROM social_accounts WHERE user_id=? ORDER BY name, platform').all(uid) as AccountRow[];
 
   // --- the owner's developer apps --------------------------------------------
-  function app(platform: Platform): PlatformApp | null {
+  function app(p: Platform): PlatformApp | null {
+    const platform = appHome(p);
     const r = db.prepare('SELECT * FROM social_apps WHERE platform=?').get(platform) as { client_id: string; secret: string } | undefined;
     if (!r) return null;
     const s = vault.open(r.secret, `app:${platform}`);
     return s ? { id: r.client_id, ...JSON.parse(s) } : null;
   }
-  function saveApp(platform: Platform, id: string, secret: string | null, options: Record<string, boolean>) {
-    const keep = secret || app(platform)?.secret;
+  function saveApp(p: Platform, id: string, secret: string | null, options: Record<string, boolean>) {
+    const platform = appHome(p), keep = secret || app(platform)?.secret;
     if (!keep) throw new SocialError('refused', 'Enter the secret too.');
     db.prepare('INSERT INTO social_apps VALUES (?,?,?,?) ON CONFLICT(platform) DO UPDATE SET client_id=excluded.client_id, secret=excluded.secret, updated_at=excluded.updated_at').run(platform, id, vault.seal(JSON.stringify({ secret: keep, options }), `app:${platform}`), new Date(now()).toISOString());
   }
@@ -102,7 +105,7 @@ export function createAccounts(d: Deps) {
     const api = d.apis[r.platform], access = vault.open(r.access, `access:${id}`), refresh = r.refresh ? vault.open(r.refresh, `refresh:${id}`) : null;
     if (!access) { ended(r, 'Margin’s encryption key changed.'); throw new SocialError('auth', 'This account needs connecting again.'); }
     const give = (token: string, scopes = r.scopes): Acct => ({ id, remoteId: r.remote_id, name: r.name, handle: r.handle, token, scopes: scopes.split(' ').filter(Boolean), meta: JSON.parse(r.meta) });
-    const byAccess = r.platform === 'instagram' || r.platform === 'threads'; // these renew the token itself, once it's a day old
+    const byAccess = r.platform === 'threads'; // renews the token itself, once it's a day old
     const due = r.expires_at != null && r.expires_at - now() < (api.renewMs ?? 5 * 60_000), can = !!api.refresh && (refresh != null || (byAccess && now() - r.refreshed_at > DAY));
     if ((due || force) && can) {
       try {
@@ -122,7 +125,7 @@ export function createAccounts(d: Deps) {
   /** renew quietly before anything runs out, and warn about what can't be renewed */
   async function upkeep() {
     for (const r of db.prepare(`SELECT * FROM social_accounts WHERE status='ok' AND expires_at IS NOT NULL AND expires_at<?`).all(now() + 26 * DAY) as AccountRow[]) {
-      const api = d.apis[r.platform], renewable = !!api.refresh && (r.refresh || r.platform === 'instagram' || r.platform === 'threads');
+      const api = d.apis[r.platform], renewable = !!api.refresh && (r.refresh || r.platform === 'threads');
       if (renewable && (api.renewMs || 0) > DAY) await use(r.id).catch(() => {});
       if (!renewable && r.expires_at! - now() < 7 * DAY && !r.error) {
         db.prepare('UPDATE social_accounts SET error=? WHERE id=?').run('Access ends soon', r.id);
@@ -132,7 +135,7 @@ export function createAccounts(d: Deps) {
   }
 
   const view = (r: AccountRow): SocialAccount => {
-    const scopes = r.scopes.split(' ').filter(Boolean), api = d.apis[r.platform], lasting = !!r.refresh || r.platform === 'instagram' || r.platform === 'threads';
+    const scopes = r.scopes.split(' ').filter(Boolean), api = d.apis[r.platform], lasting = !!r.refresh || r.platform === 'threads';
     return { id: r.id, platform: r.platform, name: r.name, handle: r.handle, photo: r.photo, brandId: r.brand_id, status: r.status, error: r.status === 'ok' ? r.stats_error : r.error, paused: !!r.paused, expiresAt: r.expires_at != null && !lasting ? new Date(r.expires_at).toISOString() : null, scopes, canStats: api.canStats(scopes), followers: r.followers, extra: JSON.parse(r.extra) };
   };
   const list = (uid: string) => rows(uid).map(view);

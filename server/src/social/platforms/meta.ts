@@ -1,10 +1,10 @@
-// Facebook Pages, Instagram (professional accounts, Instagram Login) and Threads.
+// Facebook Pages, Instagram (professional accounts linked to a Page, through Facebook's sign-in) and Threads.
 // All three fetch pictures and videos from an address, so Margin has to be on https.
 
 import { good, SocialError, trusted, type Explain, type Reply } from '../http';
-import { DAY, findSent, MIN, n, query, SEC, type Acct, type Ctx, type Found, type Job, type Outcome, type PlatformApi, type ReadItem, type Settled } from './types';
+import { DAY, findSent, MIN, n, query, SEC, type Acct, type Ctx, type Found, type Job, type Outcome, type PlatformApi, type PlatformApp, type ReadItem, type Settled } from './types';
 
-const FB = 'https://graph.facebook.com/v25.0', IG = 'https://graph.instagram.com/v25.0', TH = 'https://graph.threads.net/v1.0';
+const FB = 'https://graph.facebook.com/v25.0', TH = 'https://graph.threads.net/v1.0';
 
 const explain: Explain = (r: Reply) => {
   const e = r.data?.error;
@@ -37,17 +37,22 @@ async function fbDone(j: Job): Promise<Outcome> {
   return { done: true, remoteId: j.state.post || j.state.video, url: (await fbLink(j, j.state.video)) || `https://www.facebook.com/${j.state.video}` };
 }
 
+/** the Pages shared in Facebook's sign-in, with access to each that doesn't run out */
+async function signedIn(c: Ctx, { app, redirect, code }: { app: PlatformApp; redirect: string; code: string }, fields: string): Promise<{ pages: any[]; user: string }> {
+  const get = async (q: Record<string, string>) => good(await c.http(`${FB}/oauth/access_token`, { form: { client_id: app.id, client_secret: app.secret, ...q } }), explain).data.access_token as string;
+  const user = await get({ grant_type: 'fb_exchange_token', fb_exchange_token: await get({ redirect_uri: redirect, code }) });
+  const all: any[] = [];
+  let after: string | undefined;
+  do { const d = await ask(c, `${FB}/me/accounts`, user, { query: { fields: `id,name,access_token,tasks,${fields}`, limit: 100, after } }); all.push(...(d.data || [])); after = d.paging?.next ? d.paging.cursors?.after : undefined; } while (after && all.length < 500);
+  const pages = all.filter((p) => p.access_token && (!p.tasks || p.tasks.includes('CREATE_CONTENT')));
+  if (!pages.length) throw new SocialError('refused', all.length ? 'You don’t have permission to create content on those Pages.' : 'No Facebook Page was shared. Connect again and tick the Pages you want.');
+  return { pages, user };
+}
 export const facebook: PlatformApi = {
   platform: 'facebook',
   authorize: ({ app, redirect, state }) => query('https://www.facebook.com/v25.0/dialog/oauth', { client_id: app.id, redirect_uri: redirect, state, response_type: 'code', scope: 'pages_show_list,pages_read_engagement,pages_manage_posts,read_insights,business_management' }),
-  async exchange(c, { app, redirect, code }) {
-    const get = async (q: Record<string, string>) => good(await c.http(`${FB}/oauth/access_token`, { form: { client_id: app.id, client_secret: app.secret, ...q } }), explain).data.access_token as string;
-    const long = await get({ grant_type: 'fb_exchange_token', fb_exchange_token: await get({ redirect_uri: redirect, code }) });
-    const pages: any[] = [];
-    let after: string | undefined;
-    do { const d = await ask(c, `${FB}/me/accounts`, long, { query: { fields: 'id,name,username,access_token,tasks,followers_count,picture{url}', limit: 100, after } }); pages.push(...(d.data || [])); after = d.paging?.next ? d.paging.cursors?.after : undefined; } while (after && pages.length < 500);
-    const ok = pages.filter((p) => p.access_token && (!p.tasks || p.tasks.includes('CREATE_CONTENT')));
-    if (!ok.length) throw new SocialError('refused', pages.length ? 'You don’t have permission to create content on those Pages.' : 'No Facebook Page was shared. Connect again and tick the Pages you want.');
+  async exchange(c, o) {
+    const { pages: ok } = await signedIn(c, o, 'username,followers_count,picture{url}');
     return ok.map((p): Found => ({ remoteId: String(p.id), name: p.name, handle: p.username || p.name, photo: p.picture?.data?.url || null, followers: n(p.followers_count), tokens: { access: p.access_token, expiresAt: null, scopes: ['pages_manage_posts', 'read_insights'] } }));
   },
   async publish(j) {
@@ -121,7 +126,7 @@ export const facebook: PlatformApi = {
 
 // --- containers: Instagram and Threads work the same way ---------------------------
 interface Flavour { base: string; make: string; publish: string; status: string }
-const IGF: Flavour = { base: IG, make: 'media', publish: 'media_publish', status: 'status_code' }, THF: Flavour = { base: TH, make: 'threads', publish: 'threads_publish', status: 'status' };
+const IGF: Flavour = { base: FB, make: 'media', publish: 'media_publish', status: 'status_code' }, THF: Flavour = { base: TH, make: 'threads', publish: 'threads_publish', status: 'status' };
 
 async function containerState(j: Job, f: Flavour, id: string): Promise<string> {
   const r = await ask(j, `${f.base}/${id}`, j.account.token, { query: { fields: f === IGF ? 'status_code,status' : 'status,error_message' } });
@@ -147,30 +152,30 @@ async function settleContainer(j: Job, f: Flavour, list: string, text: string): 
   const id = j.state.container || j.state.kids?.[0];
   if (!id) return 'absent';
   if ((await containerState(j, f, id)) !== 'PUBLISHED') return 'absent';
-  const d = await ask(j, `${f.base}/me/${list}`, j.account.token, { query: { fields: `id,${text},timestamp,permalink`, limit: 10 } });
+  const d = await ask(j, `${f.base}/${list}`, j.account.token, { query: { fields: `id,${text},timestamp,permalink`, limit: 10 } });
   const hit = findSent<any>(d.data || [], j, (x) => ({ id: String(x.id), text: x[text] || '', at: x.timestamp })), sure = typeof hit === 'object' ? hit : null; // it is out; this only finds its address
   return { done: true, remoteId: String(sure?.id || id), url: sure?.permalink || null };
 }
 
 // --- Instagram --------------------------------------------------------------------
-const igLink = (j: Job) => async (id: string) => { try { return (await ask(j, `${IG}/${id}`, j.account.token, { query: { fields: 'permalink' } })).permalink || null; } catch { return null; } };
+const igLink = (j: Job) => async (id: string) => { try { return (await ask(j, `${FB}/${id}`, j.account.token, { query: { fields: 'permalink' } })).permalink || null; } catch { return null; } };
 export const instagram: PlatformApi = {
-  platform: 'instagram', renewMs: 25 * DAY,
-  authorize: ({ app, redirect, state }) => query('https://www.instagram.com/oauth/authorize', { client_id: app.id, redirect_uri: redirect, response_type: 'code', state, scope: 'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights' }),
-  async exchange(c, { app, redirect, code }) {
-    const s = good(await c.http('https://api.instagram.com/oauth/access_token', { form: { client_id: app.id, client_secret: app.secret, grant_type: 'authorization_code', redirect_uri: redirect, code: code.replace(/#_$/, '') } }), (r) => (r.data?.error_message ? new SocialError('refused', String(r.data.error_message)) : explain(r))).data;
-    const short = s.data?.[0] || s, l = good(await c.http('https://graph.instagram.com/access_token', { query: { grant_type: 'ig_exchange_token', client_secret: app.secret, access_token: short.access_token } }), explain).data;
-    const me = await ask(c, `${IG}/me`, l.access_token, { query: { fields: 'user_id,username,name,account_type,profile_picture_url,followers_count' } });
-    const granted = short.permissions ? String(short.permissions).split(',') : ['instagram_business_content_publish', 'instagram_business_manage_insights'];
-    if (!granted.includes('instagram_business_content_publish')) throw new SocialError('refused', 'Instagram wasn’t given permission to publish. Connect again and leave everything switched on.');
-    return [{ remoteId: String(me.user_id), name: me.name || me.username, handle: me.username, photo: me.profile_picture_url || null, followers: n(me.followers_count), extra: { kind: me.account_type }, tokens: { access: l.access_token, expiresAt: c.now() + (later(l.expires_in) || 60 * DAY), scopes: granted } }];
+  platform: 'instagram',
+  // business_management and ads_read (view only) are for Pages a business portfolio owns
+  authorize: ({ app, redirect, state }) => query('https://www.facebook.com/v25.0/dialog/oauth', { client_id: app.id, redirect_uri: redirect, state, response_type: 'code', scope: 'instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement,business_management,ads_read' }),
+  async exchange(c, o) {
+    const { pages, user } = await signedIn(c, o, 'instagram_business_account{id,username,name,profile_picture_url,followers_count}');
+    const scopes: string[] = ((await ask(c, `${FB}/me/permissions`, user)).data || []).filter((p: any) => p.status === 'granted').map((p: any) => String(p.permission));
+    if (!scopes.includes('instagram_content_publish')) throw new SocialError('refused', 'Instagram wasn’t given permission to publish. Connect again and leave everything switched on.');
+    const linked = pages.filter((p) => p.instagram_business_account?.id);
+    if (!linked.length) throw new SocialError('refused', 'None of those Pages has an Instagram account Margin can use. It has to be a Business or Creator account linked to the Page. Then connect again and tick both.');
+    return linked.map((p): Found => { const a = p.instagram_business_account; return { remoteId: String(a.id), name: a.name || a.username || p.name, handle: a.username || p.name, photo: a.profile_picture_url || null, followers: n(a.followers_count), tokens: { access: p.access_token, expiresAt: null, scopes } }; });
   },
-  async refresh(c, _app, t) { const d = good(await c.http('https://graph.instagram.com/refresh_access_token', { query: { grant_type: 'ig_refresh_token', access_token: t.access } }), explain).data; return { access: d.access_token, expiresAt: c.now() + (later(d.expires_in) || 60 * DAY) }; },
   async publish(j) {
     const caption = j.format === 'story' ? undefined : j.text || undefined, [m] = j.media;
     if (!j.state.kids) {
       // the allowance differs between accounts, so it's read rather than assumed
-      const q = await ask(j, `${IG}/${j.account.remoteId}/content_publishing_limit`, j.account.token, { query: { fields: 'quota_usage,config' } }).catch(() => null), l = q?.data?.[0];
+      const q = await ask(j, `${FB}/${j.account.remoteId}/content_publishing_limit`, j.account.token, { query: { fields: 'quota_usage,config' } }).catch(() => null), l = q?.data?.[0];
       if (l?.config?.quota_total && l.quota_usage >= l.config.quota_total) throw new SocialError('rate', 'Instagram’s posting limit for the day is used up.', 2 * 60 * MIN);
     }
     const src = (x: typeof m) => (x.kind === 'video' ? { video_url: j.address(x) } : { image_url: j.address(x), alt_text: x.alt || undefined });
@@ -178,15 +183,15 @@ export const instagram: PlatformApi = {
     if (j.media.length === 1) return containers(j, IGF, [m.kind === 'video' ? { media_type: 'REELS', ...src(m), caption, share_to_feed: 'true' } : { ...src(m), caption }], null, igLink(j));
     return containers(j, IGF, j.media.map((x) => ({ is_carousel_item: 'true', ...(x.kind === 'video' ? { media_type: 'VIDEO' } : {}), ...src(x) })), (kids) => ({ media_type: 'CAROUSEL', children: kids.join(','), caption }), igLink(j));
   },
-  settle: (j) => settleContainer(j, IGF, 'media', 'caption'),
-  canStats: (s) => s.includes('instagram_business_manage_insights'),
+  settle: (j) => settleContainer(j, IGF, `${j.account.remoteId}/media`, 'caption'),
+  canStats: (s) => s.includes('instagram_manage_insights'),
   async stats(c, a) {
-    const me = await ask(c, `${IG}/me`, a.token, { query: { fields: 'followers_count' } });
-    const d = await ask(c, `${IG}/me/media`, a.token, { query: { fields: 'id,caption,timestamp,permalink,like_count,comments_count', limit: 25 } });
+    const me = await ask(c, `${FB}/${a.remoteId}`, a.token, { query: { fields: 'followers_count' } });
+    const d = await ask(c, `${FB}/${a.remoteId}/media`, a.token, { query: { fields: 'id,caption,timestamp,permalink,like_count,comments_count', limit: 25 } });
     const items: ReadItem[] = [];
     for (const m of d.data || []) {
       const got: Record<string, number | null> = {};
-      try { for (const x of (await ask(c, `${IG}/${m.id}/insights`, a.token, { query: { metric: 'views,reach,saved,shares' } })).data || []) got[x.name] = n(x.values?.[0]?.value); } catch (e) { if (e instanceof SocialError && e.kind !== 'refused') throw e; } // too few viewers, or older than the account's switch to professional
+      try { for (const x of (await ask(c, `${FB}/${m.id}/insights`, a.token, { query: { metric: 'views,reach,saved,shares' } })).data || []) got[x.name] = n(x.values?.[0]?.value); } catch (e) { if (e instanceof SocialError && e.kind !== 'refused') throw e; } // too few viewers, or older than the account's switch to professional
       items.push({ remoteId: String(m.id), url: m.permalink || null, text: m.caption || '', at: new Date(m.timestamp).toISOString(), metrics: { views: got.views ?? null, reach: got.reach ?? null, likes: n(m.like_count), comments: n(m.comments_count), shares: got.shares ?? null, saves: got.saved ?? null } });
     }
     return { followers: n(me.followers_count), items };
@@ -211,7 +216,7 @@ export const threads: PlatformApi = {
     if (j.media.length === 1) return containers(j, THF, [{ ...part(j.media[0]), text }], null, thLink(j));
     return containers(j, THF, j.media.map((x) => ({ ...part(x), is_carousel_item: 'true' })), (kids) => ({ media_type: 'CAROUSEL', children: kids.join(','), text }), thLink(j));
   },
-  settle: (j) => settleContainer(j, THF, 'threads', 'text'),
+  settle: (j) => settleContainer(j, THF, 'me/threads', 'text'),
   canStats: (s) => s.includes('threads_manage_insights'),
   async stats(c: Ctx, a: Acct) {
     const f = await ask(c, `${TH}/me/threads_insights`, a.token, { query: { metric: 'followers_count' } }).catch(() => null);

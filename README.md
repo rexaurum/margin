@@ -84,7 +84,7 @@ Write a post once and send it to Facebook Pages, Instagram, Threads, YouTube (an
 | Bluesky | Free | Straight away | No view counts |
 | YouTube, Shorts | Free | Yes, no audit for public uploads since November 2026 | 100 uploads a day. Press *Publish app* on Google's consent screen, or access ends every 7 days |
 | Facebook Pages | Free | Yes, for Pages you manage | Not personal profiles. Switch the Meta app to *Live* |
-| Instagram | Free | Yes, Business or Creator accounts | Pictures between 4:5 and 1.91:1 in the feed |
+| Instagram | Free | Yes, Business or Creator accounts linked to a Facebook Page. Uses the Facebook app | Pictures between 4:5 and 1.91:1 in the feed |
 | Threads | Free | Yes, once you add yourself as a tester | |
 | TikTok | Free | To your TikTok inbox: you finish the post in the app | Direct public posting needs TikTok's audit, and TikTok says it doesn't approve tools made only for your own accounts. Videos only here |
 | LinkedIn | Free | Your own profile | Connect again every 60 days. Company pages and numbers need an API that only registered businesses can get |

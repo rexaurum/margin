@@ -283,6 +283,13 @@ describe('numbers and hooks', () => {
     expect(d.items[0]).toMatchObject({ postId: 'post-0001', metrics: { likes: 3, comments: 0 } }); expect(d.items[0].metrics.views).toBeUndefined(); expect(d.followers[0].followers).toBe(42);
     const csv = (await request(app).get('/api/social/insights.csv').set(auth)).text; expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
   });
+  it('Instagram shares the Facebook app', async () => {
+    const see = async () => { const d = (await request(app).get('/api/social').set(auth)).body, a = (await request(app).get('/api/social/apps').set(auth)).body.apps.find((x: any) => x.platform === 'instagram'); return [d.ready.facebook, d.ready.instagram, a.set, a.id]; };
+    expect(await see()).toEqual([false, false, false, '']);
+    await request(app).put('/api/social/apps/facebook').set(auth).send({ id: 'client', secret: 's', options: {} }); expect(await see()).toEqual([true, true, true, 'client']);
+    await request(app).put('/api/social/apps/instagram').set(auth).send({ id: 'client-2', secret: null, options: {} }); expect(await see()).toEqual([true, true, true, 'client-2']);
+    await request(app).delete('/api/social/apps/instagram').set(auth); expect(await see()).toEqual([false, false, false, '']);
+  });
   it('acts only on signed messages, and only by looking again', async () => {
     await request(app).put('/api/social/apps/facebook').set(auth).send({ id: 'client', secret: 'hook-secret', options: {} });
     const word = (await request(app).get('/api/social/apps').set(auth)).body.apps.find((a: any) => a.platform === 'facebook').word, hook = '/api/social/hooks/facebook';

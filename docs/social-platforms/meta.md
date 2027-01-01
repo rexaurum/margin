@@ -182,7 +182,9 @@ Request metrics **one per call, or retry singly on error 100**: one invalid name
 
 ### 2.1 Which login
 
-| | **Instagram Login** (use this) | Facebook Login |
+**Margin uses Facebook Login** (since January 2027). New Meta apps are no longer offered “API setup with Instagram login”, and its replacement, Unified login, needs a business portfolio and a different token. Section 2.2 is kept for reference.
+
+| | Instagram Login | **Facebook Login** (used) |
 |---|---|---|
 | Host | `graph.instagram.com` `[V 3]` | `graph.facebook.com` `[V 3]` |
 | Token | Instagram User token | Page token |
@@ -194,7 +196,7 @@ Request metrics **one per call, or retry singly on error 100**: one invalid name
 | Insights webhooks | not supported `[V 11]` | `story_insights` `[V 11]` |
 | Token upkeep | refresh every <60 days | long-lived Page token `[NV]` |
 
-Since the app is on a public https host, URL-based publishing makes Instagram Login the simpler choice.
+Facebook Login, as Margin uses it: the same app and dialog as Pages, with `instagram_basic,instagram_content_publish,instagram_manage_insights,pages_show_list,pages_read_engagement`, plus `business_management,ads_read` for Pages owned by a business portfolio. Accounts come from `/me/accounts?fields=…,instagram_business_account{…}`, and calls use the linked Page’s token. Meta’s pages disagree on Page token or User token: the publishing guide says Page, the endpoint references say User. There is no `/me` for the Instagram account, so use its id.
 
 ### 2.2 OAuth, Instagram Login `[V 13]`
 ```

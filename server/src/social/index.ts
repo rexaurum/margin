@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { emptySocial, instantToLocal, isPlatform, itemsCsv, PLATFORMS, platformName, type Platform, type SocialContent, type SocialEvent, type SocialTemplate } from '@margin/shared';
 import type { DB } from '../db';
 import { rateLimit, requireAuth, type AuthedRequest } from '../auth';
-import { createAccounts } from './accounts';
+import { appHome, createAccounts } from './accounts';
 import { AI_MODELS, askAi } from './ai';
 import { createEngine, Refuse } from './engine';
 import { hookRouter, hookWord } from './hooks';
@@ -87,7 +87,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
   const all = (u: string) => ({
     owner: isOwner(u), accounts: accounts.list(u), posts: engine.list(u), media: media.list(u), space: media.space(), templates: templates(u), series: engine.series(u), prefs: prefs(u),
     brands: (db.prepare('SELECT id, name, color, tags FROM social_brands WHERE user_id=? ORDER BY name').all(u)),
-    ready: Object.fromEntries(PLATFORMS.map((p) => [p, !!apis[p].password || !!db.prepare('SELECT 1 FROM social_apps WHERE platform=?').get(p)])),
+    ready: Object.fromEntries(PLATFORMS.map((p) => [p, !!apis[p].password || !!db.prepare('SELECT 1 FROM social_apps WHERE platform=?').get(appHome(p))])),
     ai: !!db.prepare(`SELECT 1 FROM social_apps WHERE platform='ai'`).get(), reachable: !!o.publicUrl?.startsWith('https://'),
   });
 
@@ -143,7 +143,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     accounts.saveApp(p as Platform, b.id, b.secret || null, b.options);
     return all(u);
   }));
-  router.delete('/apps/:platform', does((req, u) => { ownerOnly(u); db.prepare('DELETE FROM social_apps WHERE platform=?').run(req.params.platform); return all(u); }));
+  router.delete('/apps/:platform', does((req, u) => { ownerOnly(u); db.prepare('DELETE FROM social_apps WHERE platform=?').run(appHome(req.params.platform as Platform)); return all(u); }));
 
   router.post('/connect/:platform', does((req, u) => { if (!isPlatform(req.params.platform)) throw new Refuse(404, 'Not found'); return { url: `${base(req)}/api/social/go/${accounts.begin(u, req.params.platform)}` }; }));
   router.post('/password/:platform', rateLimit(10, 10 * 60_000), json, does(async (req, u) => { if (!isPlatform(req.params.platform)) throw new Refuse(404, 'Not found'); const b = z.object({ handle: S.trim().min(3).max(300), password: S.trim().min(4).max(300) }).parse(req.body); await accounts.password(u, req.params.platform, b.handle, b.password); return all(u); }));
