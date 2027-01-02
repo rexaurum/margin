@@ -1,5 +1,7 @@
 // Margin with pretend platforms, for e2e/studio.py. Nothing here reaches the internet.
 // npx tsx e2e/studio-server.ts <fresh data dir>
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -11,10 +13,13 @@ import { APIS } from '../server/src/social/platforms';
 const dir = process.argv[2]; fs.mkdirSync(dir, { recursive: true });
 const sent: { host: string; path: string; body: any }[] = [], H = 3600_000, now = Date.now();
 let lose = false;
+// a pretend Google Drive with two videos in it
+const clip = (n: string, ...a: string[]) => { const f = path.join(dir, n); execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'mandelbrot=size=540x960:rate=12', ...a, f]); return fs.readFileSync(f); };
+const film = clip('film.mp4', '-t', '4', '-pix_fmt', 'yuv420p'), frame = clip('frame.jpg', '-frames:v', '1'), inDrive = ['Alamat ng pinya.mp4', 'Lola at ang robot.mp4'].map((name, i) => ({ id: `drive-file-${i}`, name, mimeType: 'video/mp4', size: String(film.length), md5Checksum: crypto.createHash('md5').update(film).digest('hex'), webViewLink: `https://drive.google.com/file/d/${i}/view`, thumbnailLink: 'https://lh3.googleusercontent.com/t=s220', videoMediaMetadata: { width: 540, height: 960, durationMillis: '4000' } }));
 const jwt = (s: number) => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + s })).toString('base64url')}.s`;
 const said = ['Bakit laging trapik sa EDSA? #pinoy #animation', 'Magkano na ang bigas ngayon? #presyo #pinoy', 'Paano nabuo ang Panguil Bay #mindanao', 'Ang pinakamahabang tulay #mindanao #pinoy', 'Lola vs. smartphone #pinoy #comedy'];
 const past = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `old${i}`, text: said[i % said.length], at: new Date(now - (i + 1) * 24 * H).toISOString(), views: 700 + ((i * 7919) % 500) + (i % 7 === 5 ? 1900 : i % 7 === 2 ? 700 : 0) }));
-const answer = (u: URL, m: string, body: any): { status?: number; json?: any; headers?: any } => {
+const answer = (u: URL, m: string, body: any): { status?: number; json?: any; headers?: any; raw?: Buffer } => {
   const p = u.pathname, h = u.hostname;
   if (p.endsWith('createSession')) return body.password === 'good-pass' ? { json: { did: 'did:plc:me', handle: body.identifier, accessJwt: jwt(7200), refreshJwt: jwt(9e6), didDoc: { service: [{ id: '#atproto_pds', serviceEndpoint: 'https://pds.host.bsky.network' }] } } } : { status: 401, json: { error: 'AuthenticationRequired' } };
   if (p.endsWith('getProfile')) return { json: { displayName: 'Noynoy Films', followersCount: 312 } };
@@ -25,6 +30,10 @@ const answer = (u: URL, m: string, body: any): { status?: number; json?: any; he
   if (p.endsWith('uploadBlob')) return { json: { blob: { ref: 1 } } };
   if (p.endsWith('createRecord')) { if (lose) { lose = false; throw new Error('gone'); } return { json: { uri: 'at://x' } }; }
   if (p.endsWith('getRecord')) return { json: { uri: `at://did:plc:me/app.bsky.feed.post/${u.searchParams.get('rkey')}` } };
+  if (h === 'lh3.googleusercontent.com') return { raw: frame };
+  if (p.endsWith('/drive/v3/about')) return { json: { user: { permissionId: 'D1', emailAddress: 'noynoy@example.com' } } };
+  if (p.includes('/drive/v3/files/')) return u.searchParams.get('alt') === 'media' ? { raw: film } : { json: inDrive.find((x) => p.endsWith(x.id)) };
+  if (h === 'oauth2.googleapis.com' && lastPick) return { json: { access_token: 'SECRET-D', refresh_token: 'SECRET-DR', expires_in: 3600, scope: 'https://www.googleapis.com/auth/drive.file' } };
   if (h === 'oauth2.googleapis.com') return { json: { access_token: 'SECRET-G', refresh_token: 'SECRET-GR', expires_in: 3600, scope: 'https://www.googleapis.com/auth/youtube.upload' } };
   if (p.endsWith('/channels')) return { json: { items: [{ id: 'UC1', snippet: { title: 'Noynoy Films' }, statistics: { subscriberCount: '1840' }, contentDetails: { relatedPlaylists: { uploads: 'UU1' } } }] } };
   if (p.endsWith('/playlistItems')) return { json: { items: past(40).map((x) => ({ contentDetails: { videoId: x.id } })) } };
@@ -64,10 +73,14 @@ const read = async (u: string) => {
 };
 const social = createSocial(db, { dataDir: dir, mediaMb: 60, now: clock, read, apis: apis as any, fetch: async (url, init) => {
   const u = new URL(url); let body: any = init.body; if (typeof body === 'string') try { body = JSON.parse(body); } catch { body = Object.fromEntries(new URLSearchParams(body)); } else if (body instanceof Blob) body = { bytes: (await body.arrayBuffer()).byteLength };
-  if (init.method !== 'GET') sent.push({ host: u.hostname, path: u.pathname, body });
-  const a = answer(u, init.method!, body); return new Response(JSON.stringify(a.json ?? {}), { status: a.status || 200, headers: a.headers });
+  if (init.method && init.method !== 'GET') sent.push({ host: u.hostname, path: u.pathname, body });
+  const a = answer(u, init.method || 'GET', body); return new Response(a.raw ? new Uint8Array(a.raw) : JSON.stringify(a.json ?? {}), { status: a.status || 200, headers: a.headers });
 } });
+let lastPick = false;
 const outer = express(), app = outer;
+app.use((_q, r, next) => { const go = r.redirect.bind(r) as any; (r as any).redirect = (...a: any[]) => go(...a.map((x) => (typeof x === 'string' ? x.replace(/^https:\/\/accounts\.google\.com[^?]+/, '/api/test/pick') : x))); next(); });
+app.get('/api/test/pick', (q, r) => r.type('html').send(`<h1>Pretend Google picker</h1><a href="/api/test/picked?${new URLSearchParams({ to: String(q.query.redirect_uri), state: String(q.query.state) })}">Choose both</a>`));
+app.get('/api/test/picked', (q, r) => { lastPick = true; setTimeout(() => { lastPick = false; }, 1500); r.redirect(`${q.query.to}?code=CODE&state=${q.query.state}&picked_file_ids=${inDrive.map((x) => x.id).join(',')}`); });
 app.get('/api/test/yes', (q, r) => r.redirect(`${q.query.redirect_uri}?code=CODE&state=${q.query.state}`));
 app.post('/api/test/later', async (q, r) => { const until = skew + Number(q.query.minutes || 0) * 60_000; if (q.query.hot) hot = Number(q.query.hot); while (skew < until) { skew = Math.min(until, skew + 30 * 60_000); for (let i = 0; i < 4; i++) await social.intel.drain(40); } for (let i = 0; i < 30; i++) { await social.intel.drain(40); skew += 50_000; } r.json({}); });
 app.get('/api/test/sent', (_q, r) => r.json(sent)); app.post('/api/test/lose', (_q, r) => { lose = true; r.json({}); });

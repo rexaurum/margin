@@ -71,6 +71,11 @@ const MIGRATIONS: string[] = [
    CREATE TABLE social_events (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, at TEXT NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, post_id TEXT, account_id TEXT);
    CREATE INDEX social_events_user ON social_events(user_id, id);
    CREATE TABLE social_prefs (user_id TEXT PRIMARY KEY REFERENCES users(id), data TEXT NOT NULL);`,
+  // videos that stay in Google Drive
+  `ALTER TABLE social_media ADD COLUMN source TEXT;
+   CREATE TABLE social_drives (
+     user_id TEXT NOT NULL REFERENCES users(id), id TEXT NOT NULL, email TEXT NOT NULL, access TEXT NOT NULL, refresh TEXT NOT NULL, expires_at INTEGER NOT NULL,
+     refreshed_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'ok', error TEXT, PRIMARY KEY (user_id, id));`,
   // Content Intelligence. All of it can be read again or thrown away except channels, ideas, agents and reports.
   `CREATE TABLE intel_channels (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
    CREATE TABLE intel_sources (

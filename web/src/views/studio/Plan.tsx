@@ -7,7 +7,7 @@ import { settings, toast } from '../../data/store';
 import { studio, type StudioData } from '../../data/social';
 import { I } from '../../ui/icons';
 import { AccountPicker, contentOf, lastZone, MediaStrip } from './Composer';
-import { dropKept, FilePick, Gate, newId, plural, say, Thumb, useKept, useUploads, zone, zones } from './common';
+import { dropKept, DrivePick, FilePick, Gate, newId, plural, say, Thumb, useDrive, useKept, useUploads, zone, zones } from './common';
 
 const Days = ({ days, onChange }: { days: number[]; onChange: (d: number[]) => void }) => <div className="row st-days" role="group" aria-label="Days">{[1, 2, 3, 4, 5, 6, 0].map((n) => <button type="button" key={n} aria-pressed={days.includes(n)} aria-label={WEEKDAYS[n]} onClick={() => onChange(days.includes(n) ? days.filter((x) => x !== n) : [...days, n])}>{WEEKDAYS[n].slice(0, 2)}</button>)}</div>;
 const Zone = ({ tz, onChange }: { tz: string; onChange: (z: string) => void }) => <select aria-label="Time zone" className="st-in st-zone" value={tz} onChange={(e) => onChange(e.target.value)}>{[...new Set([settings.tz, tz, 'Asia/Manila', ...zones()])].map((z) => <option key={z} value={z}>{zone(z)}</option>)}</select>;
@@ -22,7 +22,8 @@ export function StudioBulkPage() { return <Gate>{(d) => <Bulk d={d} />}</Gate>; 
 interface Line { id: string; media: string | null; text: string }
 function Bulk({ d }: { d: StudioData }) {
   const nav = useNavigate(), [c, setC] = useKept<SocialContent>('bulk:c', emptySocial), [lines, setLines] = useKept<Line[]>('bulk:lines', () => []), [paste, setPaste] = useKept('bulk:paste', () => ''), [tz, setTz] = useKept('bulk:tz', lastZone.get), [start, setStart] = useKept('bulk:start', () => addDays(todayIn(lastZone.get()), 1)), [days, setDays] = useKept('bulk:days', () => [0, 1, 2, 3, 4, 5, 6]), [times, setTimes] = useKept('bulk:times', () => '18:00'), [busy, setBusy] = useState(false), [fault, setFault] = useState('');
-  const edit = (f: Partial<SocialContent>) => { setC((x) => ({ ...x, ...f })); setFault(''); }, uploads = useUploads((m) => setLines((l) => { const i = l.findIndex((x) => !x.media && x.text); return i >= 0 ? l.map((x, k) => (k === i ? { ...x, media: m.id } : x)) : [...l, { id: newId(), media: m.id, text: m.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') }]; }));
+  const edit = (f: Partial<SocialContent>) => { setC((x) => ({ ...x, ...f })); setFault(''); }, put = (m: { id: string; name: string }) => setLines((l) => { const i = l.findIndex((x) => !x.media && x.text); return i >= 0 ? l.map((x, k) => (k === i ? { ...x, media: m.id } : x)) : [...l, { id: newId(), media: m.id, text: m.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') }]; }), uploads = useUploads(put);
+  const drive = useDrive(d, (ids) => ids.forEach((id) => { const m = d.media.find((x) => x.id === id); if (m) put(m); }));
   const clocks = times.split(/[\s,]+/).filter((t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(t)).map((t) => t.padStart(5, '0')).sort();
   const slots = useMemo(() => { const out: number[] = []; if (!isValidDate(start) || !days.length || !clocks.length) return out; for (let day = start, i = 0; out.length < lines.length && i < 370; day = addDays(day, 1), i++) if (days.includes(dow(day))) for (const t of clocks) { const at = localToInstant(day, t, tz); if (at > Date.now() + 60_000 && out.length < lines.length) out.push(at); } return out; }, [start, days, times, tz, lines.length]);
   const content = (l: Line): SocialContent => ({ ...c, text: l.text, title: l.text.split('\n')[0].slice(0, 100), media: l.media ? [l.media] : [] });
@@ -35,7 +36,7 @@ function Bulk({ d }: { d: StudioData }) {
   return (
     <div className="page pub-form"><header className="page-head"><Link className="icon-btn" to="/studio" aria-label="All posts"><I.back /></Link><h1>Schedule several</h1></header>
       <section><h2 className="lbl">What to post</h2><p className="muted small">Add a batch of videos or pictures, one post each. Or paste captions with an empty line between them.</p>
-        <div className="row"><FilePick label="Add files" primary={!lines.length} onFiles={uploads.add} /></div>{uploads.view}
+        <div className="row"><FilePick label="Add files" primary={!lines.length} onFiles={uploads.add} /><DrivePick drive={drive} /></div>{uploads.view}{drive.view}
         <textarea aria-label="Paste captions" rows={3} value={paste} placeholder={'First caption\n\nSecond caption'} onChange={(e) => setPaste(e.target.value)} style={{ marginTop: 10 }} />{paste.trim() && <button className="btn" onClick={add}>Add these captions</button>}</section>
       {lines.length > 0 && <ol className="st-lines">{lines.map((l, i) => <li key={l.id}><Thumb m={d.media.find((m) => m.id === l.media)} /><span className="grow"><b className="small">{slots[i] ? `${formatDay(todayIn(tz, slots[i]), todayIn(tz), { long: true })}, ${formatTime(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }).format(slots[i]))}` : 'No time yet'}</b><textarea aria-label={`Caption ${i + 1}`} rows={2} value={l.text} onChange={(e) => { setFault(''); setLines(lines.map((x) => (x.id === l.id ? { ...x, text: e.target.value } : x))); }} /></span><button className="icon-btn" aria-label={`Remove post ${i + 1}`} onClick={() => setLines(lines.filter((x) => x.id !== l.id))}><I.x /></button></li>)}</ol>}
       <section><h2 className="lbl">Accounts</h2><AccountPicker d={d} chosen={c.accounts} onChange={(accounts) => edit({ accounts })} /></section>

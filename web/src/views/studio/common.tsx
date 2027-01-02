@@ -3,7 +3,7 @@ import { Link, NavLink } from 'react-router-dom';
 import { formatDay, formatTime, instantToLocal, PLATFORM, platformName, PLATFORMS, todayIn, type Platform, type SocialAccount, type SocialBrand, type SocialPost } from '@margin/shared';
 import { settings, toast } from '../../data/store';
 import { account } from '../../data/sync';
-import { mediaUrl, unsaved, upload, useStudio, type LibraryItem, type StudioData } from '../../data/social';
+import { mediaUrl, studio, unsaved, upload, useStudio, type LibraryItem, type StudioData } from '../../data/social';
 import { I } from '../../ui/icons';
 
 export const Badge = ({ p }: { p: Platform }) => <span className="pf" title={platformName(p)} aria-label={platformName(p)}>{PLATFORM[p].short}</span>;
@@ -79,6 +79,25 @@ export function useUploads(onDone: (m: LibraryItem) => void) {
   const view = list.length > 0 && <div className="st-ups" role="status">{list.map((u) => <div key={u.id}><span className="grow">{u.name}</span><span className="muted small">{u.part ? `${Math.round(u.part * 100)}%` : 'Preparing'}</span><button className="icon-btn" aria-label={`Cancel ${u.name}`} onClick={() => { stops.current.get(u.id)?.abort(); setList((l) => l.filter((x) => x.id !== u.id)); }}><I.x /></button><progress max={1} value={u.part} aria-label={`Uploading ${u.name}`} /></div>)}<p className="muted small">Keep Margin open until this finishes.</p></div>;
   return { add, busy: list.length > 0, view };
 }
+/** choosing videos in Google's own picker, in another tab; they turn up here when it closes */
+export function useDrive(d: StudioData, onDone: (ids: string[]) => void) {
+  const [batch, setBatch] = useState<string | null>(null), done = useRef(onDone); done.current = onDone;
+  const here = batch ? d.media.filter((m) => m.ready && m.drive?.batch === batch) : [];
+  useEffect(() => { if (here.length) done.current([...here].reverse().map((m) => m.id)); if (here.length || (batch && d.drive.done === batch)) setBatch(null); }, [here.length, d.drive.done]);
+  useEffect(() => {
+    if (!batch) return;
+    const look = () => { if (document.visibilityState === 'visible') studio.load(); }, i = setInterval(look, 4000);
+    window.addEventListener('focus', look); return () => { clearInterval(i); window.removeEventListener('focus', look); };
+  }, [batch]);
+  const add = async (other = false) => {
+    if (!d.drive.ready) return toast(d.owner ? 'Set up YouTube in Accounts first. Google Drive uses the same Google app.' : 'Ask the owner of this Margin server to set up YouTube first.');
+    const w = window.open('', '_blank'); // opened by the tap itself, or the browser blocks it
+    try { const r = await studio.drive(other); setBatch(r.batch); if (w) { w.opener = null; w.location.href = r.url; } else location.href = r.url; } catch (e) { w?.close(); say(e); }
+  };
+  const view = batch && <div className="st-wait" role="status"><span className="grow">Choose your videos in the Google tab, then come back here.</span><button type="button" className="btn ghost" onClick={() => setBatch(null)}>Cancel</button></div>;
+  return { add, view, busy: !!batch };
+}
+export const DrivePick = ({ drive, label = 'Google Drive' }: { drive: ReturnType<typeof useDrive>; label?: string }) => <button type="button" className="btn" disabled={drive.busy} onClick={() => drive.add()}><I.cloud width={17} height={17} /> {label}</button>;
 export const FilePick = ({ label, primary, onFiles, multiple = true, accept = 'image/*,video/mp4,video/quicktime' }: { label: string; primary?: boolean; onFiles: (f: File[]) => void; multiple?: boolean; accept?: string }) => (
   <label className={`btn file${primary ? ' primary' : ''}`}><input type="file" multiple={multiple} accept={accept} aria-label={label} onChange={(e) => { onFiles([...(e.target.files || [])]); e.target.value = ''; }} /><I.plus width={16} height={16} /> {label}</label>
 );

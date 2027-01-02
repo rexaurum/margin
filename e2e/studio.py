@@ -114,6 +114,18 @@ with sync_playwright() as pw:
     # library
     p.get_by_role('link', name='Library').click(); p.locator('.page-head input[type=file]').set_input_files(PIC); p.locator('.st-grid').get_by_text('wide.png').wait_for(timeout=30_000); p.wait_for_timeout(300); m = [x for x in __import__('json').loads(api())['media'] if x['name'] == 'wide.png'][0]; check('pictures become JPEG at a sensible size', m['mime'] == 'image/jpeg' and m['width'] == 2160); shot('library'); fits('library')
 
+    # videos that stay in Google Drive
+    def pick(button):
+        with ctx.expect_page() as tab: button.click()
+        p.wait_for_timeout(100); tab.value.get_by_role('link', name='Choose both').click(); tab.value.get_by_role('heading', name='2 videos added').wait_for(); tab.value.close(); p.bring_to_front(); p.evaluate("window.dispatchEvent(new Event('focus'))")
+    J = lambda: __import__('json').loads(api()); before = J()['space']['used']
+    p.goto(URL + '/studio/accounts'); p.get_by_role('button', name='Connect and choose videos').scroll_into_view_if_needed(); shot('drive-start', False); pick(p.get_by_role('button', name='Connect and choose videos')); p.get_by_text('noynoy@example.com').wait_for(); p.wait_for_timeout(300); shot('drive-accounts'); fits('accounts with Drive')
+    p.goto(URL + '/studio/new'); p.get_by_label('Caption', exact=True).fill('Mula sa Drive'); p.locator('.pub-picks label', has=p.get_by_label('YouTube', exact=True)).locator('input').check(); pick(p.get_by_role('button', name='Google Drive')); p.locator('.st-strip li').nth(1).wait_for(); check('choosing from Drive keeps the caption and adds the videos in order', p.get_by_label('Caption', exact=True).input_value() == 'Mula sa Drive' and 'pinya' in p.locator('.st-strip button').first.get_attribute('aria-label')); p.wait_for_timeout(400); shot('drive-composer'); fits('composer with Drive')
+    p.locator('.st-strip button').nth(1).click(); p.get_by_role('button', name='Take off this post').click(); p.get_by_label(re.compile('^Title')).fill('Mula sa Drive'); p.get_by_label('Is it made for kids?').select_option('false'); k = len(sent()); p.get_by_role('button', name='Post now').click(); p.get_by_role('heading', name='Posted').wait_for(timeout=60_000)
+    up = [x for x in sent()[k:] if x['path'].startswith('/upload/youtube') and x['body'].get('bytes')]; check('YouTube got the whole video from Drive', len(up) == 1 and up[0]['body']['bytes'] == os.path.getsize(os.environ.get('STUDIO_DIR', '/tmp/studio') + '/film.mp4')); p.wait_for_timeout(1500); check('and it takes no room afterwards', J()['space']['used'] - before < 400_000)
+    p.goto(URL + '/studio/bulk'); pick(p.get_by_role('button', name='Google Drive')); p.locator('.st-lines li').nth(1).wait_for(); check('several at once takes them too', 'Lola at ang robot' in p.locator('.st-lines textarea').nth(1).input_value()); shot('drive-bulk'); fits('several with Drive')
+    p.goto(URL + '/studio/library'); p.get_by_text('Alamat ng pinya.mp4').click(); p.get_by_role('link', name='Watch it in Google Drive').wait_for(); shot('drive-item', False); p.get_by_role('button', name='Close').click(); shot('drive-library'); fits('library with Drive')
+
     # results
     p.evaluate("fetch('/api/test/stats',{method:'POST'})"); p.wait_for_timeout(1500); p.get_by_role('link', name='Insights').click(); p.locator('.st-tiles').wait_for(); p.locator('.st-line').hover(position={'x': 60, 'y': 40}); p.wait_for_timeout(300); shot('insights'); fits('insights'); check('times come from real posts', p.get_by_text(re.compile('from \\d+ posts')).is_visible())
     with p.expect_download() as dl: p.get_by_role('button', name='Export CSV').click()

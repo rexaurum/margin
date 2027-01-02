@@ -23,7 +23,7 @@ const ytExplain: Explain = (r: Reply) => {
   return null;
 };
 export const yt = async (c: Ctx, path: string, token: string, q: Record<string, any>) => good(await c.http(`${YT}/${path}`, { token, query: q }), ytExplain).data;
-const google = async (c: Ctx, form: Record<string, string>): Promise<Tokens> => {
+export const googleTokens = async (c: Ctx, form: Record<string, string>): Promise<Tokens> => {
   const d = good(await c.http('https://oauth2.googleapis.com/token', { form }), ytExplain).data;
   return { access: d.access_token, refresh: d.refresh_token, expiresAt: c.now() + (n(d.expires_in) || 3600) * 1000, refreshExpiresAt: n(d.refresh_token_expires_in) ? c.now() + n(d.refresh_token_expires_in)! * 1000 : undefined, scopes: d.scope ? String(d.scope).split(' ').map((s) => s.replace('https://www.googleapis.com/auth/', '')) : undefined };
 };
@@ -40,14 +40,14 @@ export const youtube: PlatformApi = {
   platform: 'youtube', renewMs: 5 * MIN,
   authorize: ({ app, redirect, state, challenge }) => query('https://accounts.google.com/o/oauth2/v2/auth', { client_id: app.id, redirect_uri: redirect, response_type: 'code', state, access_type: 'offline', prompt: 'consent select_account', code_challenge: challenge, code_challenge_method: 'S256', scope: 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly' }),
   async exchange(c, { app, redirect, code, verifier }) {
-    const t = await google(c, { grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: app.id, client_secret: app.secret, code_verifier: verifier });
+    const t = await googleTokens(c, { grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: app.id, client_secret: app.secret, code_verifier: verifier });
     if (!t.refresh) throw new SocialError('refused', 'Google didn’t give lasting access. Connect again.');
     if (t.scopes && !t.scopes.includes('youtube.upload')) throw new SocialError('refused', 'Google wasn’t given permission to upload. Connect again and tick every box.');
     const d = await yt(c, 'channels', t.access, { part: 'snippet,statistics', mine: 'true' });
     if (!d.items?.length) throw new SocialError('refused', 'That Google account has no YouTube channel.');
     return d.items.map((x: any) => ({ remoteId: x.id, name: x.snippet.title, handle: x.snippet.customUrl || x.snippet.title, photo: x.snippet.thumbnails?.default?.url || null, followers: x.statistics?.hiddenSubscriberCount ? null : n(x.statistics?.subscriberCount), tokens: t }));
   },
-  refresh: (c, app, t) => google(c, { grant_type: 'refresh_token', refresh_token: t.refresh!, client_id: app!.id, client_secret: app!.secret }),
+  refresh: (c, app, t) => googleTokens(c, { grant_type: 'refresh_token', refresh_token: t.refresh!, client_id: app!.id, client_secret: app!.secret }),
   revoke: (c, _a, t) => c.http('https://oauth2.googleapis.com/revoke', { form: { token: t.refresh || t.access } }),
   async publish(j) {
     const [m] = j.media, token = j.account.token, url = (id: string) => (m.width && m.height && m.height >= m.width && (m.duration ?? 999) <= 180 ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`);

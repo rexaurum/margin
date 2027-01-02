@@ -9,6 +9,7 @@ import type { DB } from '../db';
 import { rateLimit, requireAuth, type AuthedRequest } from '../auth';
 import { appHome, createAccounts } from './accounts';
 import { AI_MODELS, askAi } from './ai';
+import { createDrive } from './drive';
 import { createEngine, Refuse } from './engine';
 import { hookRouter, hookWord } from './hooks';
 import { createHttp, SocialError, type Fetch } from './http';
@@ -48,8 +49,9 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     if (level === 'error') console.warn(`[margin] social: ${text.slice(0, 200)}`);
   };
   const send = (uid: string, n: Parameters<Notify>[1]) => { o.notify?.(uid, n).catch(() => {}); };
-  const accounts = createAccounts({ db, vault, http, now, apis, log, notify: send });
-  const media = createMedia(db, { dir, vault, publicUrl: o.publicUrl, limitMb: o.mediaMb ?? 400, now, free: o.freeBytes });
+  const accounts = createAccounts({ db, vault, http, now, apis, log, notify: send, drive: () => drive });
+  const limitMb = o.mediaMb ?? 400, media = createMedia(db, { dir, vault, publicUrl: o.publicUrl, limitMb, now, free: o.freeBytes, fetchDrive: (...a) => drive.download(...a) });
+  const drive = createDrive({ db, vault, http, fetch: o.fetch || fetch, now, app: () => accounts.app('youtube'), log, notify: send, add: media.addDrive, maxBytes: limitMb * 1024 * 1024 });
   const engine = createEngine({ db, accounts, media, apis, now, log, notify: (uid, ok, n) => { const p = prefs(uid); if (ok ? p.onPosted : p.onFailed) send(uid, n); } });
   const stats = createStats({ db, accounts, apis, now, log, wantsX: (uid) => prefs(uid).xStats });
   const isOwner = (uid: string) => (db.prepare('SELECT id FROM users ORDER BY created_at, rowid LIMIT 1').get() as { id: string } | undefined)?.id === uid;
@@ -64,12 +66,26 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     slowAt = now();
     engine.makeSeries(); media.sweep();
     db.prepare('DELETE FROM social_events WHERE id <= (SELECT MAX(id) FROM social_events) - 5000 OR at < ?').run(new Date(now() - 120 * 86400_000).toISOString());
-    await accounts.upkeep();
+    await accounts.upkeep(); await drive.upkeep(); await lookAhead();
+  }
+  const looked = new Map<string, number>();
+  /** a video that left Drive, or changed there, is better found out the day before than at posting time */
+  async function lookAhead() {
+    for (const [k, t] of looked) if (now() - t > 2 * 86400_000) looked.delete(k);
+    for (const p of db.prepare(`SELECT id, user_id, data FROM social_posts WHERE status='scheduled' AND scheduled_at BETWEEN ? AND ?`).all(now(), now() + 86400_000) as { id: string; user_id: string; data: string }[]) {
+      const c = JSON.parse(p.data) as SocialContent;
+      for (const m of media.drives([...new Set([...c.media, ...Object.values(c.per || {}).flatMap((x) => x.media || [])])])) {
+        const k = `${p.id}:${m.id}`;
+        if (looked.has(k)) continue;
+        try { await drive.check(p.user_id, m.source, m.name); looked.set(k, now()); }
+        catch (e) { if (!(e instanceof SocialError) || e.kind !== 'refused') continue; looked.set(k, now()); log(p.user_id, 'error', e.message, { postId: p.id }); send(p.user_id, { title: 'A scheduled post needs a look', body: e.message, tag: `social:post:${p.id}`, url: `/studio/${p.id}` }); }
+      }
+    }
   }
   /** everything due, to the end (tests) */
-  async function tick(): Promise<void> { await slow(); await engine.tick(); }
+  async function tick(): Promise<void> { await slow(); await engine.tick(); media.giveBack(); }
   const failed = (e: unknown) => console.error('[margin] Social Studio check failed', (e as Error).message);
-  const kick = () => { setImmediate(() => { try { engine.pump(); } catch (e) { failed(e); } }); };
+  const kick = () => { setImmediate(() => { try { engine.pump(); media.giveBack(); } catch (e) { failed(e); } }); };
   function start(everyMs = 10_000) {
     const round = () => { kick(); slow().catch(failed); };
     round();
@@ -92,7 +108,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     owner: isOwner(u), accounts: accounts.list(u), posts: engine.list(u), media: media.list(u), space: media.space(), templates: templates(u), series: engine.series(u), prefs: prefs(u),
     brands: (db.prepare('SELECT id, name, color, tags FROM social_brands WHERE user_id=? ORDER BY name').all(u)),
     ready: Object.fromEntries(PLATFORMS.map((p) => [p, !!apis[p].password || !!db.prepare('SELECT 1 FROM social_apps WHERE platform=?').get(appHome(p))])),
-    ai: !!db.prepare(`SELECT 1 FROM social_apps WHERE platform='ai'`).get(), reachable: !!o.publicUrl?.startsWith('https://'),
+    ai: !!db.prepare(`SELECT 1 FROM social_apps WHERE platform='ai'`).get(), reachable: !!o.publicUrl?.startsWith('https://'), drive: { ready: !!accounts.app('youtube'), accounts: drive.list(u), done: drive.done(u) },
   });
 
   // --- open addresses: each carries its own proof ------------------------------------
@@ -108,7 +124,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     if (req.method !== 'GET' && req.method !== 'POST') return res.sendStatus(405);
     const g = accounts.go(req.params.go, back(req));
     if (!g) return res.status(410).type('html').send(page('This link has expired', 'Go back to Margin and choose the platform again.'));
-    res.setHeader('Set-Cookie', `margin_social=${g.cookie}; HttpOnly; SameSite=Lax; Path=/api/social; Max-Age=1200${base(req).startsWith('https') ? '; Secure' : ''}`);
+    res.setHeader('Set-Cookie', `margin_social=${g.cookie}; HttpOnly; SameSite=Lax; Path=/api/social; Max-Age=${g.minutes * 60}${base(req).startsWith('https') ? '; Secure' : ''}`);
     res.setHeader('Cache-Control', 'no-store');
     res.redirect(303, g.url);
   });
@@ -116,8 +132,8 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     const q = (k: string) => (typeof req.query[k] === 'string' ? (req.query[k] as string) : undefined);
     res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'`); res.setHeader('Cache-Control', 'no-store');
     try {
-      const r = await accounts.finish(req.params.platform, { state: q('state'), code: q('code'), error: q('error') }, /(?:^|;\s*)margin_social=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || '', back(req));
-      res.type('html').send(page('Connected', `${r.names.join(', ')} on ${platformName(r.platform)}. You can close this tab.`));
+      const r = await accounts.finish(req.params.platform, { state: q('state'), code: q('code'), error: q('error'), picked: q('picked_file_ids') }, /(?:^|;\s*)margin_social=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || '', back(req));
+      res.type('html').send(page(r.title, r.text));
     } catch (e) {
       if (!(e instanceof SocialError)) console.error('[margin] social sign-in failed', (e as Error).message);
       res.status(400).type('html').send(page('That didn’t connect', e instanceof SocialError ? e.message : 'Something went wrong. Try again from Margin.'));
@@ -151,6 +167,8 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
   router.delete('/apps/:platform', does((req, u) => { ownerOnly(u); db.prepare('DELETE FROM social_apps WHERE platform=?').run(appHome(req.params.platform as Platform)); return all(u); }));
 
   router.post('/connect/:platform', does((req, u) => { if (!isPlatform(req.params.platform)) throw new Refuse(404, 'Not found'); return { url: `${base(req)}/api/social/go/${accounts.begin(u, req.params.platform)}` }; }));
+  router.post('/drive', json, does((req, u) => { const g = accounts.beginDrive(u, req.body?.other === true); return { url: `${base(req)}/api/social/go/${g.go}`, batch: g.batch }; }));
+  router.delete('/drive/:id', does((req, u) => { const n = media.needs(u, req.params.id); if (n) throw new Refuse(409, `${n === 1 ? 'A waiting post uses' : `${n} waiting posts use`} videos from this Drive. Let them go out first, or take the videos off.`); drive.disconnect(u, req.params.id); return all(u); }));
   router.post('/password/:platform', rateLimit(10, 10 * 60_000), json, does(async (req, u) => { if (!isPlatform(req.params.platform)) throw new Refuse(404, 'Not found'); const b = z.object({ handle: S.trim().min(3).max(300), password: S.trim().min(4).max(300) }).parse(req.body); await accounts.password(u, req.params.platform, b.handle, b.password); return all(u); }));
   router.put('/accounts/:id', json, does((req, u) => {
     const b = z.object({ paused: z.boolean().optional(), brandId: id.nullable().optional() }).parse(req.body);

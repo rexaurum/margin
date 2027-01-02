@@ -5,12 +5,13 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { FollowerDay, Platform, SocialAccount, SocialBrand, SocialContent, SocialEvent, SocialItem, SocialMedia, SocialPost, SocialSeries, SocialTemplate } from '@margin/shared';
 import { account, api, useSync } from './sync';
 
-export type LibraryItem = SocialMedia & { url: string | null; poster: string | null; got: number };
+export type LibraryItem = SocialMedia & { url: string | null; poster: string | null; got: number; /** it stays in Google Drive */ drive: { link: string | null; batch: string } | null };
 export interface StudioData {
   owner: boolean; accounts: SocialAccount[]; posts: SocialPost[]; media: LibraryItem[]; space: { used: number; limit: number; left: number };
   templates: SocialTemplate[]; series: SocialSeries[]; brands: SocialBrand[]; prefs: { onPosted: boolean; onFailed: boolean; xStats: boolean };
   /** platforms that can be connected now */
   ready: Record<Platform, boolean>; ai: boolean; /** has a public https address */ reachable: boolean;
+  drive: { ready: boolean; accounts: { id: string; email: string; status: 'ok' | 'reconnect'; error: string | null }[]; /** the last request that finished */ done: string | null };
 }
 export interface AppSetup { platform: Platform; id: string; set: boolean; options: Record<string, boolean>; redirect: string; hook: string | null; word: string | null }
 export type SaveWhen = { kind: 'draft'; at?: string | null } | { kind: 'now' } | { kind: 'at'; at: string };
@@ -49,6 +50,8 @@ export const studio = {
   saveApp: (p: Platform | 'ai', id: string, secret: string | null, options: Record<string, boolean>) => change(`/apps/${p}`, 'PUT', { id, secret, options }),
   removeApp: (p: Platform | 'ai') => change(`/apps/${p}`, 'DELETE'),
   connect: async (p: Platform): Promise<string> => (await send(`/connect/${p}`, 'POST')).url,
+  drive: (other: boolean): Promise<{ url: string; batch: string }> => send('/drive', 'POST', { other }),
+  forgetDrive: (id: string) => change(`/drive/${at(id)}`, 'DELETE'),
   password: (p: Platform, handle: string, password: string) => change(`/password/${p}`, 'POST', { handle, password }),
   setAccount: (id: string, f: { paused?: boolean; brandId?: string | null }) => change(`/accounts/${at(id)}`, 'PUT', f),
   check: (id: string) => change(`/accounts/${at(id)}/check`, 'POST'),

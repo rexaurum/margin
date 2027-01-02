@@ -19,9 +19,9 @@ Branch `content-intelligence`, 2 January 2027. How it works: `docs/content-intel
 
 **Changed from the brief:** its 20 sections are six pages, because 20 tabs don't fit a phone. YouTube figures get no scores without YouTube's approval. **Blocked by the platforms:** TikTok, Facebook, Threads and X trends, trending sounds, viewer demographics, and A/B tests.
 
-**Checked:** 265 unit and integration tests, a new browser walkthrough (phone, desktop, light, dark, offline) and the eleven older ones, the database upgrade, and a 30-day simulation of size and memory.
+**Checked:** 281 unit and integration tests, a new browser walkthrough (phone, desktop, light, dark, offline) and the eleven older ones, the database upgrade, and a 30-day simulation of size and memory.
 
-**Known gaps:** Instagram lookups follow Meta's documented fields but haven't met a real account. Bluesky's trends come from an endpoint it calls unfinished. Wikipedia refused some of the test machine's requests for being too frequent; Margin slows down and tries again. The existing Insights page already compares your own YouTube posts with their usual, which the same YouTube rule may cover.
+**Known gaps:** Instagram lookups follow Meta's documented fields but haven't met a real account. Bluesky's trends come from an endpoint it calls unfinished. `e2e/today.py` sometimes stops at *Find time*; the live version does the same (3 of 5 runs), because its pretend calendar can't be reached. Wikipedia refused some of the test machine's requests for being too frequent; Margin slows down and tries again. The existing Insights page already compares your own YouTube posts with their usual, which the same YouTube rule may cover.
 
 ---
 
@@ -58,6 +58,7 @@ Branch `social-studio`. Status words: **done** is built and tested; **needs you*
 | Bluesky: text, link card, pictures, video | done, needs you to connect |
 | Different caption, hashtags, media and format per account; previews | done |
 | Library with resumable uploads, alt text, clean-up | done |
+| Videos kept in Google Drive, borrowed only while a post is sent | done, needs you to turn on two Google APIs; not yet tried with real Google |
 | Notes and tasks into posts | done |
 | Drafts, duplicate, templates | done |
 | Calendar with mouse, touch and keyboard moves; time zones | done |

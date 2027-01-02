@@ -110,6 +110,8 @@ It's free to run. Nothing is ever posted from here, and no AI is needed: a conne
 
 **The library** holds pictures and videos for posts only; tasks and notes still have no attachments. A file clears out a day after every account has confirmed its post, or after two weeks if any account failed or couldn't confirm. One that's never used goes after a week. Choose *Always keep* for ones you reuse. Keep your originals.
 
+**Google Drive** can hold the videos instead. In the Google project you made for YouTube, turn on the *Google Drive API* and the *Google Picker API* (both free), then use **Google Drive** in the composer, *Schedule several* or the library. You choose videos in Google's own window, and Margin can open only those (the `drive.file` permission). It keeps the details and a small still, copies a video to the server while its post is being sent, and removes that copy afterwards. Each video has to fit in `MARGIN_MEDIA_MB`. If a video is deleted or edited in Drive after you add it, Margin doesn't send it, and tells you up to a day ahead. Pictures still go through the library, because they're resized on your device first.
+
 **Writing help** works through your connected assistant for free, or in the composer with your own Anthropic key.
 
 **Moving servers:** take `social.key` along with the database, or connect the accounts again. Backups hold account access only in encrypted form, and the key is never in them. Posts and media aren't in the JSON export.
@@ -139,7 +141,7 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 ## Tests
 
 ```bash
-npm test                     # 189 unit/integration tests (Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 281 unit/integration tests (Research, Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
