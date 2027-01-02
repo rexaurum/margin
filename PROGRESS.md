@@ -31,6 +31,7 @@ Branch `social-studio`. Status words: **done** is built and tested; **needs you*
 | Bluesky: text, link card, pictures, video | done, needs you to connect |
 | Different caption, hashtags, media and format per account; previews | done |
 | Library with resumable uploads, alt text, clean-up | done |
+| Videos kept in Google Drive, borrowed only while a post is sent | done, needs you to turn on two Google APIs; not yet tried with real Google |
 | Notes and tasks into posts | done |
 | Drafts, duplicate, templates | done |
 | Calendar with mouse, touch and keyboard moves; time zones | done |

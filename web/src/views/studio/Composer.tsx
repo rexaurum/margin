@@ -8,7 +8,7 @@ import { settings, toast, useData } from '../../data/store';
 import { studio, unsaved, type LibraryItem, type SaveWhen, type StudioData } from '../../data/social';
 import { I } from '../../ui/icons';
 import { Menu } from '../../ui/Menu';
-import { Badge, byBrand, FilePick, Gate, mbs, newId, plural, say, Sheet, Thumb, useUploads, when, zone, zones } from './common';
+import { Badge, byBrand, DrivePick, FilePick, Gate, mbs, newId, plural, say, Sheet, Thumb, useDrive, useUploads, when, zone, zones } from './common';
 import { Preview } from './Preview';
 import { Sent } from './Sent';
 import { WritingHelp } from './Writing';
@@ -47,13 +47,15 @@ export function AccountPicker({ d, chosen, onChange }: { d: StudioData; chosen: 
 /** the files on a post, in order */
 export function MediaStrip({ d, ids, onChange, uploads, label = 'Add pictures or video' }: { d: StudioData; ids: string[]; onChange: (ids: string[]) => void; uploads: ReturnType<typeof useUploads>; label?: string }) {
   const [picking, setPicking] = useState(false), [editing, setEditing] = useState<string | null>(null), [alt, setAlt] = useState('');
+  const latest = useRef(ids); latest.current = ids;
+  const drive = useDrive(d, (more) => onChange([...latest.current, ...more.filter((x) => !latest.current.includes(x))]));
   const item = d.media.find((m) => m.id === editing), at = editing ? ids.indexOf(editing) : -1;
   const shift = (n: number) => { const l = [...ids]; [l[at], l[at + n]] = [l[at + n], l[at]]; onChange(l); };
   return (
     <div onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); uploads.add(e.dataTransfer.files); } }}>
       {ids.length > 0 && <ul className="st-strip">{ids.map((id, i) => { const m = d.media.find((x) => x.id === id); return <li key={id}><button type="button" onClick={() => { setEditing(id); setAlt(m?.alt || ''); }} aria-label={`${m?.name || 'Missing file'}, item ${i + 1}. Options`}><Thumb m={m} />{ids.length > 1 && <b>{i + 1}</b>}{!m?.ready && <em>Gone</em>}</button></li>; })}</ul>}
-      {uploads.view}
-      <div className="row"><FilePick label={label} primary={!ids.length} onFiles={uploads.add} /><button type="button" className="btn" onClick={() => setPicking(true)}><I.image width={17} height={17} /> From the library</button></div>
+      {uploads.view}{drive.view}
+      <div className="row"><FilePick label={label} primary={!ids.length} onFiles={uploads.add} /><button type="button" className="btn" onClick={() => setPicking(true)}><I.image width={17} height={17} /> From the library</button><DrivePick drive={drive} /></div>
       {picking && <Sheet title="Your library" wide onClose={() => setPicking(false)}><LibraryPick d={d} ids={ids} onChange={onChange} /><button className="btn primary" onClick={() => setPicking(false)}>Done</button></Sheet>}
       {editing && <Sheet title={item?.name || 'Missing file'} onClose={() => setEditing(null)}>
         {item && <><Thumb m={item} className="big" /><p className="muted small">{[item.width && `${item.width} × ${item.height}`, item.duration && `${Math.round(item.duration)} seconds`, mbs(item.size)].filter(Boolean).join(' · ')}</p>

@@ -19,6 +19,7 @@ export const I = {
   focus: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><circle cx="12" cy="13.5" r="7.5" /><path d="M12 9.5v4l2.5 1.8M9.5 3h5" /></svg>,
   review: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><rect x="5" y="4" width="14" height="17" rx="2.5" /><path d="M9 3h6v3H9zM9 11h6M9 15h4" /></svg>,
   play: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base({ fill: 'currentColor', ...p })}><path d="M8 5.5v13l10.5-6.5z" /></svg>,
+  cloud: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><path d="M7.500 18h9.700a3.800 3.800 0 0 0 .6-7.550A5.800 5.800 0 0 0 6.700 9.300 4.400 4.400 0 0 0 7.500 18z" /></svg>,
   image: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><rect x="4" y="5" width="16" height="14" rx="2.500" /><circle cx="9" cy="10" r="1.500" /><path d="M5 17l4.500-4 3 2.500L16 12l4 4" /></svg>,
   spark: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><path d="M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800zM18.500 15.500v5M16 18h5" /></svg>,
   star: (p: SVGProps<SVGSVGElement> = {}) => <svg {...base(p)}><path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7l5.6-.7z" /></svg>,

@@ -220,6 +220,7 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
           save({ commit: undefined, looked: undefined });
         } else out = s;
       }
+      if (!out && !state.sent) await media.bring(job.media); // from Google Drive, only now that it's needed
       out ??= await api.publish(job);
       if ('done' in out) return finish(r, 'posted', { remote_id: out.remoteId, url: out.url || null, note: out.note || null, state: '{}' });
       const since = state.waiting || now();

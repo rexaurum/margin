@@ -7,6 +7,7 @@ import { isPlatform, platformName, type Platform, type SocialAccount } from '@ma
 import type { DB } from '../db';
 import { SocialError, type Http } from './http';
 import type { Acct, Found, PlatformApi, PlatformApp, Tokens } from './platforms';
+import type { Drive } from './drive';
 import type { Vault } from './vault';
 
 export interface AccountRow {
@@ -15,7 +16,7 @@ export interface AccountRow {
   paused: number; cooldown_until: number | null; followers: number | null; stats_at: number; stats_error: string | null; refreshed_at: number; created_at: string;
 }
 export type Log = (userId: string, level: 'info' | 'warn' | 'error', text: string, at?: { postId?: string | null; accountId?: string | null }) => void;
-interface Deps { db: DB; vault: Vault; http: Http; now: () => number; apis: Record<Platform, PlatformApi>; log: Log; notify: (userId: string, n: { title: string; body: string; tag: string; url: string }) => void }
+interface Deps { db: DB; vault: Vault; http: Http; now: () => number; apis: Record<Platform, PlatformApi>; log: Log; notify: (userId: string, n: { title: string; body: string; tag: string; url: string }) => void; drive: () => Drive }
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('base64url');
 const HOUR = 3600_000, DAY = 24 * HOUR;
 /** Instagram signs in through the Facebook app, so the two share one setup */
@@ -44,6 +45,15 @@ export function createAccounts(d: Deps) {
   /** a one-time link that starts the platform's sign-in in the tab that opens it */
   function begin(uid: string, platform: Platform): string {
     if (!d.apis[platform].authorize || !app(platform)) throw new SocialError('refused', `Set up ${platformName(platform)} first.`);
+    return start(uid, platform);
+  }
+  /** choosing videos in Google Drive, with the Google app that YouTube uses */
+  function beginDrive(uid: string, other: boolean): { go: string; batch: string } {
+    if (!app('youtube')) throw new SocialError('refused', 'Set up YouTube first. Google Drive uses the same Google app.');
+    const batch = crypto.randomBytes(9).toString('base64url').replace(/[^\w]/g, 'x');
+    return { go: start(uid, d.drive().key(batch, other)), batch };
+  }
+  function start(uid: string, platform: string): string {
     db.prepare('DELETE FROM social_oauth WHERE at<?').run(now() - HOUR);
     const go = crypto.randomBytes(24).toString('base64url');
     db.prepare('INSERT INTO social_oauth (state,go,user_id,platform,verifier,at) VALUES (?,?,?,?,?,?)').run(`-${sha(go)}`, sha(go), uid, platform, vault.seal(crypto.randomBytes(48).toString('base64url'), 'verifier'), now());
@@ -51,20 +61,23 @@ export function createAccounts(d: Deps) {
   }
   const whose = (token: string) => (db.prepare('SELECT u.email FROM social_oauth o JOIN users u ON u.id=o.user_id WHERE o.go=? AND o.cookie IS NULL').get(sha(token)) as { email: string } | undefined)?.email;
   /** opened once, within five minutes: ties the sign-in to this browser and sends it on */
-  function go(token: string, redirect: (p: Platform) => string): { url: string; cookie: string } | null {
-    const r = db.prepare('SELECT * FROM social_oauth WHERE go=? AND cookie IS NULL AND at>?').get(sha(token), now() - 5 * 60_000) as { platform: Platform; verifier: string } | undefined, a = r && app(r.platform);
+  function go(token: string, redirect: (p: Platform) => string): { url: string; cookie: string; minutes: number } | null {
+    const r = db.prepare('SELECT * FROM social_oauth WHERE go=? AND cookie IS NULL AND at>?').get(sha(token), now() - 5 * 60_000) as { user_id: string; platform: string; verifier: string } | undefined, drive = !!r?.platform.startsWith('gdrive:'), p = (drive ? 'youtube' : r?.platform) as Platform, a = r && app(p);
     if (!r || !a) return null;
     const state = crypto.randomBytes(24).toString('base64url'), cookie = crypto.randomBytes(24).toString('base64url');
     db.prepare('UPDATE social_oauth SET state=?, cookie=? WHERE go=?').run(sha(state), sha(cookie), sha(token));
-    return { cookie, url: d.apis[r.platform].authorize!({ app: a, redirect: redirect(r.platform), state, challenge: sha(vault.open(r.verifier, 'verifier')!) }) };
+    const o = { app: a, redirect: redirect(p), state, challenge: sha(vault.open(r.verifier, 'verifier')!) };
+    return { cookie, minutes: drive ? 55 : 20, url: drive ? d.drive().authorize(r.user_id, r.platform, o) : d.apis[p].authorize!(o) };
   }
-  async function finish(platform: string, q: { state?: string; code?: string; error?: string }, cookie: string, redirect: (p: Platform) => string): Promise<{ names: string[]; platform: Platform }> {
-    const r = q.state ? (db.prepare('SELECT * FROM social_oauth WHERE state=? AND at>?').get(sha(q.state), now() - 20 * 60_000) as { user_id: string; platform: Platform; verifier: string; cookie: string | null } | undefined) : undefined;
+  async function finish(platform: string, q: { state?: string; code?: string; error?: string; picked?: string }, cookie: string, redirect: (p: Platform) => string): Promise<{ title: string; text: string }> {
+    const r = q.state ? (db.prepare('SELECT * FROM social_oauth WHERE state=? AND at > ? - (CASE WHEN platform LIKE \'gdrive:%\' THEN 3300000 ELSE 1200000 END)').get(sha(q.state), now()) as { user_id: string; platform: string; verifier: string; cookie: string | null } | undefined) : undefined, drive = !!r?.platform.startsWith('gdrive:'); // Google comes back to YouTube's address, the one it already knows
     if (q.state) db.prepare('DELETE FROM social_oauth WHERE state=?').run(sha(q.state));
-    if (!r || r.platform !== platform || !isPlatform(platform) || !r.cookie || r.cookie !== sha(cookie)) throw new SocialError('refused', 'This sign-in link has expired or was opened in another browser. Start again from Margin.');
+    if (!r || (drive ? 'youtube' : r.platform) !== platform || !isPlatform(platform) || !r.cookie || r.cookie !== sha(cookie)) throw new SocialError('refused', 'This sign-in link has expired or was opened in another browser. Start again from Margin.');
     if (q.error || !q.code) throw new SocialError('refused', q.error === 'access_denied' || q.error === 'user_cancelled_authorize' ? 'You cancelled, so nothing was connected.' : `${platformName(platform)} didn’t allow this connection. Check the app’s settings and try again.`);
-    const found = await d.apis[platform].exchange!(ctx, { app: app(platform)!, redirect: redirect(platform), code: q.code, verifier: vault.open(r.verifier, 'verifier')! });
-    return { platform, names: found.map((f) => { store(r.user_id, platform, f); return f.name; }) };
+    const o = { app: app(platform)!, redirect: redirect(platform), code: q.code, verifier: vault.open(r.verifier, 'verifier')! };
+    if (drive) return d.drive().finish(r.user_id, r.platform, { ...o, picked: q.picked || '' });
+    const names = (await d.apis[platform].exchange!(ctx, o)).map((f) => { store(r.user_id, platform, f); return f.name; });
+    return { title: 'Connected', text: `${names.join(', ')} on ${platformName(platform)}. You can close this tab.` };
   }
   async function password(uid: string, platform: Platform, handle: string, pw: string) {
     if (!d.apis[platform].password) throw new SocialError('refused', 'Connect this platform on its own page.');
@@ -155,6 +168,6 @@ export function createAccounts(d: Deps) {
     db.prepare('DELETE FROM social_accounts WHERE id=?').run(id);
     d.log(uid, 'info', `Disconnected ${r.name} on ${platformName(r.platform)}.`);
   }
-  return { row, rows, list, view, app, saveApp, begin, whose, go, finish, password, use, ended, upkeep, refreshExtra, disconnect, ctx };
+  return { row, rows, list, view, app, saveApp, begin, beginDrive, whose, go, finish, password, use, ended, upkeep, refreshExtra, disconnect, ctx };
 }
 export type Accounts = ReturnType<typeof createAccounts>;
