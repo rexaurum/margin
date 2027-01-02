@@ -35,7 +35,7 @@ export function Gate({ title = 'Social Studio', children }: { title?: string; ch
 }
 export const Tabs = () => (
   <nav className="seg st-tabs" aria-label="Social Studio">
-    <NavLink to="/studio" end>Posts</NavLink><NavLink to="/studio/calendar">Calendar</NavLink><NavLink to="/studio/library">Library</NavLink><NavLink to="/studio/insights">Insights</NavLink><NavLink to="/studio/accounts">Accounts</NavLink>
+    <NavLink to="/studio" end>Posts</NavLink><NavLink to="/studio/research">Research</NavLink><NavLink to="/studio/calendar">Calendar</NavLink><NavLink to="/studio/library">Library</NavLink><NavLink to="/studio/insights">Insights</NavLink><NavLink to="/studio/accounts">Accounts</NavLink>
   </nav>
 );
 

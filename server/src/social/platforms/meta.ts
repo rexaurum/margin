@@ -4,7 +4,7 @@
 import { good, SocialError, trusted, type Explain, type Reply } from '../http';
 import { DAY, findSent, MIN, n, query, SEC, type Acct, type Ctx, type Found, type Job, type Outcome, type PlatformApi, type PlatformApp, type ReadItem, type Settled } from './types';
 
-const FB = 'https://graph.facebook.com/v25.0', TH = 'https://graph.threads.net/v1.0';
+export const FB = 'https://graph.facebook.com/v25.0', TH = 'https://graph.threads.net/v1.0';
 
 const explain: Explain = (r: Reply) => {
   const e = r.data?.error;
@@ -17,7 +17,8 @@ const explain: Explain = (r: Reply) => {
   if (code === 10 || (code >= 200 && code < 300)) return new SocialError('refused', `${text} Connect this account again and allow everything Margin asks for.`);
   return new SocialError('refused', text || 'Meta refused this.');
 };
-const ask = async (c: Ctx, url: string, token: string, o: { query?: Record<string, any>; form?: Record<string, any>; timeout?: number } = {}) => good(await c.http(url, { token, timeout: 60_000, ...o }), explain).data;
+export const askMeta = async (c: Ctx, url: string, token: string, o: { query?: Record<string, any>; form?: Record<string, any>; timeout?: number } = {}) => good(await c.http(url, { token, timeout: 60_000, ...o }), explain).data;
+const ask = askMeta;
 const later = (sec: unknown) => (n(sec) ? n(sec)! * 1000 : null);
 
 // --- Facebook -------------------------------------------------------------------

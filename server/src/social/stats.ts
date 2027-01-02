@@ -55,3 +55,4 @@ export function createStats(d: { db: DB; accounts: Accounts; apis: Record<Platfo
   }
   return { tick, refresh, data };
 }
+export type Stats = ReturnType<typeof createStats>;

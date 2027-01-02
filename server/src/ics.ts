@@ -1,22 +1,15 @@
 // Reading and writing iCalendar (.ics): fetch a subscribed calendar safely,
 // expand its events for a window of time, and publish tasks as a feed.
 
-import dns from 'node:dns';
-import https from 'node:https';
 import net from 'node:net';
 import ICAL from 'ical.js';
+import { FetchProblem, getPublic, isPublicAddress } from './public-fetch';
 import { addDays, instantToLocal, localToInstant, taskItems, type CalEvent, type Task } from '@margin/shared';
 
 const MAX_BYTES = 15 * 1024 * 1024;
 const MAX_STEPS = 20_000; // per repeating event, so a hostile rule can't spin
 
 // --- fetching ---------------------------------------------------------------
-const blocked = new net.BlockList();
-for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) blocked.addSubnet(a, n);
-const publicV6 = new net.BlockList();
-publicV6.addSubnet('2000::', 3, 'ipv6');
-export const isPublicAddress = (ip: string) => net.isIPv4(ip) ? !blocked.check(ip) : publicV6.check(ip, 'ipv6') && !/^2002:|^2001:0?:/i.test(ip);
-
 /** webcal:// and https:// links to a named public host; throws a readable error */
 export function normalizeCalendarUrl(raw: unknown): string {
   let u: URL;
@@ -25,6 +18,7 @@ export function normalizeCalendarUrl(raw: unknown): string {
   return u.href;
 }
 
+export { isPublicAddress };
 export type FetchIcs = (url: string) => Promise<string>;
 
 export const fetchIcs: FetchIcs = async (url) => {
@@ -36,35 +30,12 @@ export const fetchIcs: FetchIcs = async (url) => {
   throw new Error('The calendar link redirects too many times.');
 };
 
-function get(url: string): Promise<string | { redirect: string }> {
-  return new Promise((resolve, reject) => {
-    const req = https.get(url, {
-      headers: { 'User-Agent': 'Margin calendar', Accept: 'text/calendar, text/plain;q=0.5' },
-      signal: AbortSignal.timeout(20_000),
-      // check the address actually connected to, so a name can't point inside the host's network
-      lookup: (host, opts, cb) => dns.lookup(host, { ...opts, all: true }, (err, addrs) => {
-        if (err) return cb(err, '', 0);
-        const ok = addrs.filter((a) => isPublicAddress(a.address));
-        if (!ok.length) return cb(new Error('That address isn’t public.') as NodeJS.ErrnoException, '', 0);
-        if (opts.all) (cb as unknown as (e: null, a: dns.LookupAddress[]) => void)(null, ok);
-        else cb(null, ok[0].address, ok[0].family);
-      }),
-    }, (res) => {
-      const code = res.statusCode || 0;
-      if (code >= 300 && code < 400 && res.headers.location) { res.resume(); return resolve({ redirect: res.headers.location }); }
-      if (code !== 200) { res.resume(); return reject(new Error(code === 404 || code === 403 || code === 401 ? 'The calendar link was refused. It may have been reset, so copy it again.' : `The calendar service answered with error ${code}.`)); }
-      const parts: Buffer[] = [];
-      let size = 0;
-      res.on('data', (d: Buffer) => {
-        size += d.length;
-        if (size > MAX_BYTES) req.destroy(new Error('That calendar is too large.'));
-        else parts.push(d);
-      });
-      res.on('end', () => resolve(Buffer.concat(parts).toString('utf8')));
-      res.on('error', reject);
-    });
-    req.on('error', (e) => reject(/ENOTFOUND|EAI_AGAIN/.test(e.message) ? new Error('Couldn’t find that address.') : e.name === 'AbortError' || e.name === 'TimeoutError' ? new Error('The calendar service took too long to answer.') : e));
-  });
+async function get(url: string): Promise<string | { redirect: string }> {
+  try { return await getPublic(url, { agent: 'Margin calendar', accept: 'text/calendar, text/plain;q=0.5', maxBytes: MAX_BYTES }); } catch (e) {
+    if (!(e instanceof FetchProblem)) throw e;
+    if (e.kind === 'status') throw new Error([401, 403, 404].includes(e.status) ? 'The calendar link was refused. It may have been reset, so copy it again.' : `The calendar service answered with error ${e.status}.`);
+    throw new Error(e.kind === 'size' ? 'That calendar is too large.' : e.kind === 'timeout' ? 'The calendar service took too long to answer.' : e.message);
+  }
 }
 
 // --- reading ----------------------------------------------------------------

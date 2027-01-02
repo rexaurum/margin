@@ -18,3 +18,4 @@ export * from './boards';
 export * from './rules';
 export * from './social';
 export * from './insights';
+export * from './intel';

@@ -69,7 +69,7 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
    - **Claude Code**: `claude mcp add --transport http margin https://…/mcp/mgn_m_…`
 3. Ask something like "What's on my Margin today?" or "Turn the action lines in my *Meeting minutes* note into tasks."
 
-**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `find_time` (free slots), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task` (also moves a card between lists, fills in custom fields, archives a card and sets *Up next*), `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects` (in use, or the archive), `show_board`, `create_project` (with its lists), `organise_project` (archive, restore, pin, colour, add lists), `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
+**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `find_time` (free slots), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task` (also moves a card between lists, fills in custom fields, archives a card and sets *Up next*), `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects` (in use, or the archive), `show_board`, `create_project` (with its lists), `organise_project` (archive, restore, pin, colour, add lists), `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`, `social_overview`, `social_insights`, `draft_social_post`, `content_research`, `content_idea`, `save_content_idea`, `save_creator_posts`, `save_trends`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
 
 Treat a connection address like a password, and revoke it in Settings if it leaks. Revoked tokens stop working immediately. Full OAuth for connectors is planned.
 
@@ -92,6 +92,23 @@ Write a post once and send it to Facebook Pages, Instagram, Threads, YouTube (an
 | Pinterest | Free | After Pinterest grants *Standard* access | Use a business account |
 
 Facebook, Instagram, Threads and Pinterest fetch your media from Margin, so `MARGIN_PUBLIC_URL` must be a public https address.
+
+### Research (Content Intelligence)
+
+**Social Studio → Research** helps you decide what to make. Add a channel (who it's for, keywords, language, country) and Margin reads public trends and news in the background, scores what fits that channel, and shows how each score was reached.
+
+| Page | What it's for |
+| --- | --- |
+| **Today** | Ideas, a report each morning, and alerts, under five questions: what to make, what's trending, what's next, how to make it, what to improve |
+| **Discover** | Every subject seen, with filters, gaps, trending sounds, a year of interest with a two-week estimate, and YouTube's own search and popular lists |
+| **Creators** | Accounts you watch, side-by-side comparison, and posts that did 2× to 1,000× a creator's usual |
+| **Ideas** | A board from *Discovered* to *Performance*, a calendar, and a full brief for each: script, storyboard, prompts, caption. One tap makes a note, a task or a draft post |
+| **Tools** | Hooks and titles in English, Tagalog, Taglish and Cebuano, a title checklist, and checks for a video (measured on your device) or a script |
+| **Setup** | Channels, agents and their schedules, sources, AI providers, spending limits |
+
+TikTok, Instagram, Threads, X and Facebook have no free feed of trends. **Discover → Add trends** takes what you've seen in the apps, or copies a request for an assistant that also has a trend tool connected (vidIQ's free plan works).
+
+It's free to run. Nothing is ever posted from here, and no AI is needed: a connected assistant can write the full briefs, or you can add an Anthropic key or any service that speaks the OpenAI chat format, within daily and monthly limits. Sources, scoring and limits are explained in [`docs/content-intelligence.md`](docs/content-intelligence.md).
 
 **The library** holds pictures and videos for posts only; tasks and notes still have no attachments. A file clears out a day after every account has confirmed its post, or after two weeks if any account failed or couldn't confirm. One that's never used goes after a week. Choose *Always keep* for ones you reuse. Keep your originals.
 
@@ -119,13 +136,14 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 - **Records.** Tasks, notes, projects, filters, templates, habits, habit days and focus sessions all sync through the same pipeline. A habit day's ID is `habitId@date`, so two devices can't count it twice. Creating a focus session adds its minutes to the task inside the same change, so retries don't add them again. A board's lists, custom fields and automations live on their project, so if two offline devices both change one project's lists, the last change wins. Tasks are never lost: an unknown list shows as "No list". Project groups were removed in December 2026; their old records still sync and restore, and nothing shows them.
 - **Automations.** Rules never run inside `applyOp`. Whoever makes a change (the app, an assistant, or the Done button on a reminder) calls `followUps`, which returns ordinary ops to send after it. No rule runs twice for one change, so rules can't loop. Due-date rules run on the server every minute, or in the app when there's no account. Each task records which due date a rule has handled (`ruleLog`), so a card moved back by hand stays there.
 - **Social Studio** (`shared/src/social.ts`, `shared/src/insights.ts`, `server/src/social/`, `web/src/views/studio/`). Its own tables (`social_*`) and routes (`/api/social`), online only, for signed-in sessions. `engine.ts` holds the rule everything follows: a post never goes out early, and never twice. Each account's copy is a row with its own progress. The one request that makes a post real is marked first (`commit`); if its answer is lost, the platform is asked what happened (`settle`) before anything is sent again, and if it can't say, a person decides. A post more than 3 hours late asks instead of sending. Platforms are small adapters behind one interface (`platforms/types.ts`); adding one means adding a file. Tokens and app secrets are encrypted with AES-256-GCM, bound to their row. Assistants can read and save drafts, never schedule or publish.
+- **Content Intelligence** (`shared/src/intel.ts`, `server/src/intel/`, `web/src/views/studio/research/`). Its own tables (`intel_*`) and routes (`/api/social/intel`). All the arithmetic is pure and shared. The server does one small thing at a time every 20 seconds: a source, a creator, an agent, a lookup. What's due is stored in the database, so a restart carries on. A signal nobody publishes is listed as unknown, never counted as zero.
 - **Offline.** A service worker caches the app. Data lives in IndexedDB, and changes queue in a durable outbox until the server acknowledges them. A change and its queue entry are stored in one transaction. If the device can't store it, a banner says so and the app keeps trying. If the server refuses a change, it stays under *Settings → changes need attention* until you send it again or discard it.
 - **Signing in.** A device remembers whose data it holds (`margin.owner`). Signing back in to the same account sends only the changes made since and takes everything newer. A first sign-in compares each record and uploads only what the account lacks or has an older copy of. A different account replaces the data on the device, after asking. Revoking access is authoritative: a 401 stops sync, and local data stays on the device.
 
 ## Tests
 
 ```bash
-npm test                     # 205 unit/integration tests (Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 284 unit/integration tests (Research, Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
@@ -138,6 +156,7 @@ MARGIN_DATA_DIR=… python3 e2e/routines.py    # habits, focus timer, weekly rev
 MARGIN_DATA_DIR=… python3 e2e/safety.py      # forces the situations that could lose a change (fresh data dir, same one as the server)
 npx tsx e2e/studio-server.ts /tmp/fresh   # Margin with pretend platforms, on :8787
 python3 e2e/studio.py        # connecting, writing, uploading, calendar, sending, lost answers, repeats, numbers; phone and desktop
+python3 e2e/research.py      # Research: channel, scores, creators, board, brief to draft post, video check, offline; phone and desktop (fresh studio-server)
 python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offline reconnect (fresh data dir)
 ```
 
@@ -179,6 +198,7 @@ python3 e2e/desktop.py       # keyboard capture, account + 2nd device, MCP, offl
 | Saved filters | Built from date, deadline, priority, project, labels (with or without), words, sort and grouping, with a live count. Tasks added inside a filter pick up its project, label, date or priority. Tested (unit + browser) |
 | Templates | Save a project as a template, edit it, or start from a ready-made one. Dates are stored as days after a start date. Creates a new project or adds to an existing one, with undo. Tested (unit + browser) |
 | Social Studio | Nine platforms by their own APIs, brands, a composer with previews and a version per account, library, calendar with dragging, several at once, repeating posts, templates, receipts, retries, insights, CSV and printed reports, writing help, assistant drafts. Tested (unit + server + browser, phone and desktop) against stand-ins that follow each platform's documentation; **not yet tried with real accounts** |
+| Research (Content Intelligence) | Channels, trends from Google, Wikipedia, Bluesky, Mastodon, Hacker News and news feeds, explained scores, forecasts that check themselves, creators and breakout posts, ideas board, briefs, agents, alerts, reports, assistant tools. Tested (unit + server + browser); the trend sources were also read live. **Not yet tried with live YouTube or Instagram lookups** |
 | Habits | On certain days or a number of times a week, with streaks, a 12-week history you can correct, pausing, and a reminder that's skipped once it's ticked (with a Done button). Shown on Today, folded to one line once all are done. Tested (unit + server + browser) |
 | Focus timer | Sessions with breaks (longer after every fourth), pause, custom lengths, and a bar on every page. Time is added to the chosen task once, and can be removed. Runs from clock times, so closing the app loses nothing; the server sends the alert if reminders are on. One timer per device. Tested (unit + server + browser) |
 | Weekly review | Five steps: look back, Inbox, overdue, week ahead, finish. Saves a note tagged `weekly-review`. A half-done review stays on the device. Tested (unit + browser) |

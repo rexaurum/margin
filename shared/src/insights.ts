@@ -38,7 +38,7 @@ export function growth(days: FollowerDay[], accountId: string, from: string, to:
 }
 
 /** each post against its own account's usual, so big and small accounts compare fairly */
-function scores(items: SocialItem[]): Map<SocialItem, number> {
+export function lifts(items: SocialItem[]): Map<SocialItem, number> {
   const out = new Map<SocialItem, number>(), by = new Map<string, SocialItem[]>();
   for (const i of items) if (audience(i.metrics) != null) by.set(i.accountId, [...(by.get(i.accountId) || []), i]);
   for (const l of by.values()) {
@@ -52,7 +52,7 @@ export const MIN_FOR_TIMES = 10;
 export interface TimeIdea { dow: number; hour: number; /** 1.4 = 40% above usual */ lift: number; posts: number }
 /** when posts did better than usual. Pulled towards "no difference" when there are few of them. */
 export function bestTimes(items: SocialItem[], tz: string, top = 5): { ideas: TimeIdea[]; from: number } {
-  const s = scores(items);
+  const s = lifts(items);
   if (s.size < MIN_FOR_TIMES) return { ideas: [], from: s.size };
   const slots = new Map<string, number[]>();
   for (const [i, v] of s) {
@@ -69,19 +69,19 @@ export const describeSlot = (t: Pick<TimeIdea, 'dow' | 'hour'>) => { const h = (
 export interface TagIdea { tag: string; posts: number; lift: number }
 /** hashtags on posts that did better than usual; at least two posts each */
 export function bestTags(items: SocialItem[], top = 12): TagIdea[] {
-  const s = scores(items), by = new Map<string, { tag: string; v: number[] }>();
+  const s = lifts(items), by = new Map<string, { tag: string; v: number[] }>();
   for (const [i, v] of s) for (const tag of hashtagsIn(i.text)) { const k = tag.toLowerCase(), e = by.get(k) || { tag, v: [] }; e.v.push(v); by.set(k, e); }
   const mean = s.size ? [...s.values()].reduce((a, b) => a + b, 0) / s.size : 1;
   return [...by.values()].filter((e) => e.v.length >= 2).map((e) => ({ tag: e.tag, posts: e.v.length, lift: (e.v.reduce((a, b) => a + b, 0) + 2 * mean) / (e.v.length + 2) / mean })).sort((a, b) => b.lift - a.lift || b.posts - a.posts).slice(0, top);
 }
 
 /** the strongest posts: worth making more like, or reusing elsewhere */
-export const topItems = (items: SocialItem[], n = 5) => { const s = scores(items); return [...items].filter((i) => audience(i.metrics) != null || engagement(i.metrics) != null).sort((a, b) => (audience(b.metrics) ?? -1) - (audience(a.metrics) ?? -1) || (engagement(b.metrics) ?? 0) - (engagement(a.metrics) ?? 0)).slice(0, n).map((item) => ({ item, lift: s.get(item) ?? null })); };
+export const topItems = (items: SocialItem[], n = 5) => { const s = lifts(items); return [...items].filter((i) => audience(i.metrics) != null || engagement(i.metrics) != null).sort((a, b) => (audience(b.metrics) ?? -1) - (audience(a.metrics) ?? -1) || (engagement(b.metrics) ?? 0) - (engagement(a.metrics) ?? 0)).slice(0, n).map((item) => ({ item, lift: s.get(item) ?? null })); };
 
 /** plain suggestions, each with the evidence it rests on */
 export function contentIdeas(items: SocialItem[], accounts: Pick<SocialAccount, 'id' | 'name' | 'platform'>[], today: string, tz: string): { text: string; why: string; item?: SocialItem }[] {
   const out: { text: string; why: string; item?: SocialItem }[] = [];
-  const s = scores(items), key = (i: SocialItem) => i.text.trim().slice(0, 40), best = [...s].sort((a, b) => b[1] - a[1]).filter(([i, v], n, l) => v >= 1.5 && l.findIndex(([x]) => key(x) === key(i)) === n).slice(0, 2);
+  const s = lifts(items), key = (i: SocialItem) => i.text.trim().slice(0, 40), best = [...s].sort((a, b) => b[1] - a[1]).filter(([i, v], n, l) => v >= 1.5 && l.findIndex(([x]) => key(x) === key(i)) === n).slice(0, 2);
   for (const [item, v] of best) {
     const where = new Set(items.filter((i) => key(i) && key(i) === key(item)).map((i) => i.accountId));
     const missing = accounts.filter((a) => !where.has(a.id) && a.id !== item.accountId);

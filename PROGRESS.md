@@ -1,3 +1,30 @@
+# Content Intelligence (Research): progress
+
+Branch `content-intelligence`, 2 January 2027. How it works: `docs/content-intelligence.md`.
+
+| Phase | State |
+| --- | --- |
+| 1 Audit and architecture | done: one new area inside Social Studio, same database, sign-in, design and jobs; no new dependencies |
+| 2 Database, sources, background jobs | done: caching, snapshots, retries, back-off, health, retention, restart-safe |
+| 3 Free sources and discovery | done, and read live: Google Trends, Wikipedia, Bluesky, Mastodon, Hacker News, eight news feeds, your own feeds |
+| 4 Scoring, outliers, history | done |
+| 5 Recommendations and channels | done: up to your daily number, and fewer when the evidence runs out |
+| 6 Creators and agents | done; **needs you**: first live lookup on YouTube and Instagram |
+| 7 Hooks, titles, scripts, thumbnails | done; full scripts come from your assistant or an AI key, never from rules |
+| 8 Workflow and calendar | done: notes, tasks, projects, draft posts |
+| 9 Results and learning | done; fills in as you post |
+| 10 Forecasting | done; each forecast is checked a week later |
+| 11 Phone, tests, polish | done |
+| 12 Deployment notes | done |
+
+**Changed from the brief:** its 20 sections are six pages, because 20 tabs don't fit a phone. YouTube figures get no scores without YouTube's approval. **No free feed, so brought in instead:** trends and sounds from TikTok, Instagram, Threads, X and Facebook, by hand or through an assistant with a trend tool. Tried with real vidIQ answers on 2 January 2027: one TikTok sound search and one TikTok and Instagram breakout search. **Blocked by the platforms:** viewer demographics and A/B tests.
+
+**Checked:** 284 unit and integration tests, a new browser walkthrough (phone, desktop, light, dark, offline) and the eleven older ones, the database upgrade, and a 30-day simulation of size and memory.
+
+**Known gaps:** Instagram lookups follow Meta's documented fields but haven't met a real account. Bluesky's trends come from an endpoint it calls unfinished. `e2e/today.py` sometimes stops at *Find time*; the live version does the same (3 of 5 runs), because its pretend calendar can't be reached. Wikipedia refused some of the test machine's requests for being too frequent; Margin slows down and tries again. The existing Insights page already compares your own YouTube posts with their usual, which the same YouTube rule may cover.
+
+---
+
 # Social Studio: progress
 
 Branch `social-studio`. Status words: **done** is built and tested; **needs you** can't be finished without your accounts; **not possible** is a platform's rule.
