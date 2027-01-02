@@ -10,6 +10,8 @@ export const Badge = ({ p }: { p: Platform }) => <span className="pf" title={pla
 export const say = (e: unknown) => toast((e as Error).message);
 export const when = (iso: string, tz = settings.tz) => { const l = instantToLocal(Date.parse(iso), tz); return `${formatDay(l.date, todayIn(tz))}, ${formatTime(l.time)}`; };
 export const zone = (tz: string) => (tz.split('/').pop() || tz).replace(/_/g, ' ');
+/** an assistant prepared it for a certain time; it stays put until someone approves it */
+export const asks = (p: SocialPost) => p.status === 'draft' && p.by === 'assistant' && !!p.scheduledAt && Date.parse(p.scheduledAt) > Date.now();
 export const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 export const mbs = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(n < 1e7 ? 1 : 0)} MB`);
 export const newId = () => crypto.randomUUID();

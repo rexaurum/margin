@@ -69,7 +69,7 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
    - **Claude Code**: `claude mcp add --transport http margin https://…/mcp/mgn_m_…`
 3. Ask something like "What's on my Margin today?" or "Turn the action lines in my *Meeting minutes* note into tasks."
 
-**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `find_time` (free slots), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task` (also moves a card between lists, fills in custom fields, archives a card and sets *Up next*), `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects` (in use, or the archive), `show_board`, `create_project` (with its lists), `organise_project` (archive, restore, pin, colour, add lists), `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`, `social_overview`, `social_insights`, `draft_social_post`, `content_research`, `content_idea`, `save_content_idea`, `save_creator_posts`, `save_trends`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
+**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `find_time` (free slots), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task` (also moves a card between lists, fills in custom fields, archives a card and sets *Up next*), `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects` (in use, or the archive), `show_board`, `create_project` (with its lists), `organise_project` (archive, restore, pin, colour, add lists), `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`, `social_overview`, `social_insights`, `add_social_video`, `draft_social_post`, `content_research`, `content_idea`, `save_content_idea`, `save_creator_posts`, `save_trends`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
 
 Treat a connection address like a password, and revoke it in Settings if it leaks. Revoked tokens stop working immediately. Full OAuth for connectors is planned.
 
@@ -114,6 +114,8 @@ It's free to run. Nothing is ever posted from here, and no AI is needed: a conne
 
 **Google Drive** can hold the videos instead. In the Google project you made for YouTube, turn on the *Google Drive API* and the *Google Picker API* (both free), then use **Google Drive** in the composer, *Schedule several* or the library. You choose videos in Google's own window, and Margin can open only those (the `drive.file` permission). It keeps the details and a small still, copies a video to the server while its post is being sent, and removes that copy afterwards. Each video has to fit in `MARGIN_MEDIA_MB`. If a video is deleted or edited in Drive after you add it, Margin doesn't send it, and tells you up to a day ahead. Pictures still go through the library, because they're resized on your device first.
 
+**Videos from Claude** go straight in. Ask it something like "Send this to Noynoy Films on every page, tomorrow at 6pm". It asks Margin for a one-time address (`add_social_video`), uploads the file from its own shell, and prepares the post with `draft_social_post`. The post waits under **Waiting for your OK** and you get a notification. Nothing is sent until you tap **Approve**, which only a signed-in person can do: a connection address can't. If a post changes after you opened the page, the tap is refused and you look again. Claude's network settings have to allow your Margin address.
+
 **Writing help** works through your connected assistant for free, or in the composer with your own Anthropic key.
 
 **Moving servers:** take `social.key` along with the database, or connect the accounts again. Backups hold account access only in encrypted form, and the key is never in them. Posts and media aren't in the JSON export.
@@ -143,7 +145,7 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 ## Tests
 
 ```bash
-npm test                     # 284 unit/integration tests (Research, Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 297 unit/integration tests (Research, Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)
