@@ -17,9 +17,9 @@ Branch `content-intelligence`, 2 January 2027. How it works: `docs/content-intel
 | 11 Phone, tests, polish | done |
 | 12 Deployment notes | done |
 
-**Changed from the brief:** its 20 sections are six pages, because 20 tabs don't fit a phone. YouTube figures get no scores without YouTube's approval. **Blocked by the platforms:** TikTok, Facebook, Threads and X trends, trending sounds, viewer demographics, and A/B tests.
+**Changed from the brief:** its 20 sections are six pages, because 20 tabs don't fit a phone. YouTube figures get no scores without YouTube's approval. **No free feed, so brought in instead:** trends and sounds from TikTok, Instagram, Threads, X and Facebook, by hand or through an assistant with a trend tool. Tried with real vidIQ answers on 2 January 2027: one TikTok sound search and one TikTok and Instagram breakout search. **Blocked by the platforms:** viewer demographics and A/B tests.
 
-**Checked:** 281 unit and integration tests, a new browser walkthrough (phone, desktop, light, dark, offline) and the eleven older ones, the database upgrade, and a 30-day simulation of size and memory.
+**Checked:** 284 unit and integration tests, a new browser walkthrough (phone, desktop, light, dark, offline) and the eleven older ones, the database upgrade, and a 30-day simulation of size and memory.
 
 **Known gaps:** Instagram lookups follow Meta's documented fields but haven't met a real account. Bluesky's trends come from an endpoint it calls unfinished. `e2e/today.py` sometimes stops at *Find time*; the live version does the same (3 of 5 runs), because its pretend calendar can't be reached. Wikipedia refused some of the test machine's requests for being too frequent; Margin slows down and tries again. The existing Insights page already compares your own YouTube posts with their usual, which the same YouTube rule may cover.
 

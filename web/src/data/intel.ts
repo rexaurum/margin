@@ -2,14 +2,14 @@
 // last answer on the device too, so saved research can be read offline.
 
 import { useEffect, useSyncExternalStore } from 'react';
-import type { Agent, Alert, Channel, CreatorPost, CreatorStats, DayValue, Forecast, Gap, Idea, ImportedPost, Outlier, Platform, Report, RepurposeKind, SourceKind, Topic, TopicScores } from '@margin/shared';
+import type { Agent, Alert, Channel, CreatorPost, CreatorStats, DayValue, Forecast, Gap, Idea, ImportedPost, Outlier, Platform, Report, RepurposeKind, Sound, SourceKind, Topic, TopicScores } from '@margin/shared';
 import { account, api } from './sync';
 
-export interface Creator { id: string; platform: Platform; name: string; handle: string; photo: string | null; url: string | null; followers: number | null; gained: number | null; since: string | null; via: 'api' | 'import'; note: string; channels: string[]; okAt: string | null; error: string | null; /** shown exactly as YouTube gives it, nothing worked out */ raw: boolean; stats: CreatorStats | null; posts: number }
+export interface Creator { id: string; platform: Platform; name: string; handle: string; photo: string | null; url: string | null; followers: number | null; gained: number | null; since: string | null; via: 'api' | 'import' | 'found'; note: string; channels: string[]; okAt: string | null; error: string | null; /** shown exactly as YouTube gives it, nothing worked out */ raw: boolean; stats: CreatorStats | null; posts: number }
 export interface Source { id: string; kind: SourceKind; name: string; region: string; url: string; minutes: number; on: boolean; own: boolean; okAt: string | null; nextAt: string; fails: number; error: string | null; found: number | null }
 export interface Provider { id: string; name: string; base: string; model: string; priceIn: number; priceOut: number; active: boolean; error: string | null; builtin: boolean }
 export interface IntelData {
-  channels: Channel[]; ideas: Idea[]; agents: Agent[]; sources: Source[]; alerts: Alert[]; reports: Report[]; creators: Creator[]; owner: boolean;
+  channels: Channel[]; ideas: Idea[]; agents: Agent[]; sources: Source[]; alerts: Alert[]; reports: Report[]; creators: Creator[]; sounds: Sound[]; owner: boolean;
   prefs: { regions: string[]; keepDays: number; notify: boolean }; ai: { providers: Provider[]; limits: { dayUsd: number; monthUsd: number; ytDerived: boolean }; spent: { day: number; month: number }; estimate: number | null };
   usage: { day: string; provider: string; calls: number; units: number; tokensIn: number; tokensOut: number; usd: number }[]; accuracy: { checked: number; inside: number; closer: number }; calibration: { pairs: number; right: number; ideas: number }; suggestions: { name: string; accounts: string[] }[];
 }
@@ -26,7 +26,7 @@ const ls = new Set<() => void>(), set = (s: Partial<State>) => { state = { ...st
 const me = () => account.email || 'me';
 const store = (d: IntelData) => { try { localStorage.setItem(KEPT, JSON.stringify({ who: me(), at: Date.now(), d: { ...d, ideas: d.ideas.slice(0, 200), reports: d.reports.slice(0, 6), usage: [], creators: [], ai: { ...d.ai, providers: [] } } })); } catch { /* full, or not allowed: only reading offline is lost */ } };
 const kept = (): IntelData | null => { try { const k = JSON.parse(localStorage.getItem(KEPT) || 'null'); return k?.who === me() ? k.d : null; } catch { return null; } };
-const keep = <T,>(r: T): T => { const d = r as unknown as IntelData; if (d && Array.isArray(d.channels)) { const next = Object.fromEntries(['channels', 'ideas', 'agents', 'sources', 'alerts', 'reports', 'creators', 'owner', 'prefs', 'ai', 'usage', 'accuracy', 'calibration', 'suggestions'].map((k) => [k, (d as unknown as Record<string, unknown>)[k]])) as unknown as IntelData; set({ data: next, error: null, offline: false }); store(next); } return r; };
+const keep = <T,>(r: T): T => { const d = r as unknown as IntelData; if (d && Array.isArray(d.channels)) { const next = Object.fromEntries(['channels', 'ideas', 'agents', 'sources', 'alerts', 'reports', 'creators', 'sounds', 'owner', 'prefs', 'ai', 'usage', 'accuracy', 'calibration', 'suggestions'].map((k) => [k, (d as unknown as Record<string, unknown>)[k]])) as unknown as IntelData; set({ data: next, error: null, offline: false }); store(next); } return r; };
 const send = (path: string, method = 'GET', body?: unknown) => api(`/api/social/intel${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 type All = IntelData;
 const change = async <T = object>(path: string, method: string, body?: unknown): Promise<All & T> => keep(await send(path, method, body));
@@ -49,6 +49,8 @@ export const intel = {
   readCreator: (id: string) => change(`/creators/${e(id)}/read`, 'POST'),
   removeCreator: (id: string) => change(`/creators/${e(id)}`, 'DELETE'),
   importPosts: (text: string, channels: string[], platform: Platform | null, note: string) => change<{ imported: number; skipped: number; creatorsAdded: number }>('/import', 'POST', { text, channels, platform, note }),
+  addSeen: (f: { platform: string; region: string; kind: 'subjects' | 'sounds'; text: string }) => change<{ added: number }>('/seen', 'POST', f),
+  removeSound: (id: string) => change(`/sounds/${e(id)}`, 'DELETE'),
   popular: (region: string, category: string): Promise<{ videos: TubeVideo[] }> => send(`/youtube/popular?${q({ region, category })}`),
   search: (o: { q: string; region: string; days: number; length: string; order: string }): Promise<{ videos: TubeVideo[]; left: number }> => send(`/youtube/search?${q(o)}`),
   link: (url: string): Promise<{ found: { title: string; author: string; seconds: number | null; thumb: string | null; metrics: Record<string, number | null> | null; from: string } | null }> => send('/link', 'POST', { url }),

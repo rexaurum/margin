@@ -27,7 +27,7 @@ export const mentions = (text: string | string[], phrase: string): boolean => { 
 export const isQuestion = (s: string) => /\?\s*$/.test(s) || /^(how|why|what|when|where|who|which|is|are|can|does|do|should|paano|papaano|bakit|ano|anong|sino|saan|kailan|magkano|ilan|unsa|unsay|ngano|pila|asa|kinsa|giunsa)\b/i.test(s.trim());
 
 // --- sources and topics -------------------------------------------------------------
-export const SOURCE_KINDS = ['google', 'wikipedia', 'bluesky', 'mastodon', 'hackernews', 'news', 'import'] as const;
+export const SOURCE_KINDS = ['google', 'wikipedia', 'bluesky', 'mastodon', 'hackernews', 'news', 'tiktok', 'instagram', 'threads', 'x', 'facebook', 'import'] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 export const SOURCE: Record<SourceKind, { name: string; unit: string; about: string }> = {
   google: { name: 'Google Trends', unit: 'searches', about: 'What people are searching for now, by country. Google gives rounded counts, such as “2,000+”.' },
@@ -36,6 +36,11 @@ export const SOURCE: Record<SourceKind, { name: string; unit: string; about: str
   mastodon: { name: 'Mastodon', unit: 'posts today', about: 'Hashtags trending on mastodon.social, with a week of counts.' },
   hackernews: { name: 'Hacker News', unit: 'points', about: 'The front page of a technology forum.' },
   news: { name: 'News', unit: 'headlines', about: 'Headlines that touch your channels’ keywords.' },
+  tiktok: { name: 'TikTok', unit: 'views', about: 'Brought in by you or your assistant.' },
+  instagram: { name: 'Instagram', unit: 'views', about: 'Brought in by you or your assistant.' },
+  threads: { name: 'Threads', unit: 'views', about: 'Brought in by you or your assistant.' },
+  x: { name: 'X', unit: 'views', about: 'Brought in by you or your assistant.' },
+  facebook: { name: 'Facebook', unit: 'views', about: 'Brought in by you or your assistant.' },
   import: { name: 'Imported', unit: '', about: 'Numbers you or your assistant brought in.' },
 };
 export type Region = string; // 'PH', 'AU', 'US', … or 'world'
@@ -61,7 +66,7 @@ export interface Topic {
 
 // --- movement ---------------------------------------------------------------------
 export interface Movement { source: SourceKind; now: number; peak: number; /** share gained per day, 0.5 = +50%; for ranking, not for reading out */ perDay: number | null; /** what was really seen: now against the first reading of the last two days, and how long ago that was */ times: number | null; over: number; /** change in that speed */ accel: number | null; hours: number; readings: number }
-const lead: SourceKind[] = ['google', 'wikipedia', 'bluesky', 'mastodon', 'hackernews', 'import', 'news'];
+const lead: SourceKind[] = ['google', 'wikipedia', 'bluesky', 'mastodon', 'hackernews', 'tiktok', 'instagram', 'x', 'threads', 'facebook', 'import', 'news'];
 const speed = (r: Reading[]): number | null => { const a = r[0], b = r[r.length - 1], h = a && b ? (b.at - a.at) / HOUR : 0; return h < 0.9 ? null : (Math.log((b.value + 1) / (a.value + 1)) / h) * 24; };
 /** how the figure from the best-covered source has moved */
 export function movement(t: Pick<Topic, 'readings'>): Movement | null {
@@ -94,7 +99,7 @@ export const TREND_STAGE: Record<TrendStage, { name: string; means: string }> = 
 /** how big a figure is, on one 0–1 scale for very different units */
 export function size(source: SourceKind, value: number | null): number | null {
   if (value == null) return null;
-  const top: Record<SourceKind, number> = { google: 200_000, wikipedia: 100_000, bluesky: 20_000, mastodon: 3000, hackernews: 1500, news: 40, import: 1_000_000 };
+  const top: Record<SourceKind, number> = { google: 200_000, wikipedia: 100_000, bluesky: 20_000, mastodon: 3000, hackernews: 1500, news: 40, tiktok: 10_000_000, instagram: 10_000_000, threads: 1_000_000, x: 5_000_000, facebook: 5_000_000, import: 1_000_000 };
   return clamp(Math.log10(1 + value) / Math.log10(1 + top[source]));
 }
 
@@ -218,8 +223,8 @@ export function difficulty(c: Pick<Channel, 'seconds' | 'format' | 'faceless'>, 
 }
 
 // --- outliers -------------------------------------------------------------------------
-export interface CreatorPost { creatorId: string; platform: Platform; remoteId: string; url: string | null; title: string; at: number; format: 'short' | 'video' | 'image' | 'text'; seconds: number | null; thumb: string | null; metrics: Metrics; points: { at: number; views: number }[]; checkedAt: number }
-export interface Outlier { post: CreatorPost; /** 12 = twelve times this creator's usual */ multiple: number; usual: number; from: number; by: 'views' | 'reactions'; /** still collecting views, so the multiple can only grow */ early: boolean; perHour: number | null; perFollower: number | null }
+export interface CreatorPost { creatorId: string; platform: Platform; remoteId: string; url: string | null; title: string; at: number; format: 'short' | 'video' | 'image' | 'text'; seconds: number | null; thumb: string | null; metrics: Metrics; points: { at: number; views: number }[]; checkedAt: number; /** this creator's usual views, when the place it came from says so */ usual?: number | null }
+export interface Outlier { post: CreatorPost; /** 12 = twelve times this creator's usual */ multiple: number; usual: number; /** how many other posts that's worked out from; 0 when the source gave it */ from: number; by: 'views' | 'reactions'; /** still collecting views, so the multiple can only grow */ early: boolean; perHour: number | null; perFollower: number | null }
 export const TIERS = [2, 5, 10, 25, 50, 100, 500, 1000] as const;
 export const MIN_USUAL = 5;
 /** each post against the middle of that creator's own earlier posts, the same format when there are enough */
@@ -229,12 +234,10 @@ export function outliers(posts: CreatorPost[], now: number, followers: (creatorI
   for (const l of by.values()) {
     const views = l.filter((p) => audience(p.metrics) != null).length >= MIN_USUAL, get = (p: CreatorPost) => (views ? audience(p.metrics) : engagement(p.metrics)), settled = l.filter((p) => now - p.at > 2 * DAY && get(p) != null);
     for (const post of l) {
-      const v = get(post);
-      if (v == null) continue;
-      const others = settled.filter((p) => p !== post), same = others.filter((p) => p.format === post.format), use = same.length >= MIN_USUAL ? same : others, usual = median(use.map((p) => get(p)!));
-      if (use.length < MIN_USUAL || !usual) continue;
-      const f = followers(post.creatorId);
-      out.push({ post, multiple: v / usual, usual, from: use.length, by: views ? 'views' : 'reactions', early: now - post.at < 2 * DAY, perHour: pace(post), perFollower: views && f ? v / f : null });
+      const v = get(post), n = audience(post.metrics), f = followers(post.creatorId);
+      const others = settled.filter((p) => p !== post), same = others.filter((p) => p.format === post.format), use = same.length >= MIN_USUAL ? same : others, worked = use.length >= MIN_USUAL ? median(use.map((p) => get(p)!)) : null, early = now - post.at < 2 * DAY;
+      if (v != null && worked) out.push({ post, multiple: v / worked, usual: worked, from: use.length, by: views ? 'views' : 'reactions', early, perHour: pace(post), perFollower: views && f ? v / f : null });
+      else if (post.usual && n != null) out.push({ post, multiple: n / post.usual, usual: post.usual, from: 0, by: 'views', early, perHour: pace(post), perFollower: f ? n / f : null });
     }
   }
   return out.sort((a, b) => b.multiple - a.multiple);
@@ -538,7 +541,7 @@ export function reviewText(o: { title?: string; script?: string; comments?: stri
 }
 
 // --- bringing numbers in ------------------------------------------------------------------------
-export interface ImportedPost { creator: string; platform: Platform | null; title: string; url: string | null; at: number; views: number | null; likes: number | null; comments: number | null; shares: number | null; followers: number | null; seconds: number | null }
+export interface ImportedPost { creator: string; platform: Platform | null; title: string; url: string | null; at: number; views: number | null; likes: number | null; comments: number | null; shares: number | null; followers: number | null; seconds: number | null; /** the creator's usual views, if the source says */ usual?: number | null }
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = []; let row: string[] = [], cell = '', quoted = false;
   const s = text.replace(/^\uFEFF/, ''), head = s.slice(0, s.indexOf('\n') < 0 ? s.length : s.indexOf('\n')), sep = (head.match(/\t/g)?.length ?? 0) > (head.match(/,/g)?.length ?? 0) ? '\t' : (head.match(/;/g)?.length ?? 0) > (head.match(/,/g)?.length ?? 0) ? ';' : ',';
@@ -550,7 +553,7 @@ export function parseCsv(text: string): string[][] {
   row.push(cell); if (row.some((x) => x.trim())) rows.push(row);
   return rows;
 }
-const COLS: Record<string, RegExp> = { creator: /^(creator|channel|account|author|username|handle|page|name)/i, platform: /^(platform|network|site)/i, title: /^(title|caption|text|description|video|post)(?!.*(url|link|id|date|time))/i, url: /(url|link|permalink)/i, at: /^(date|published|posted|created|upload|timestamp|time)/i, views: /^(views|plays|view.?count|impressions|reach)/i, likes: /^(likes|reactions|like.?count|favou?rites)/i, comments: /^(comments|replies|comment.?count)/i, shares: /^(shares|reposts|share.?count)/i, followers: /^(followers|subscribers|subs)/i, seconds: /^(seconds|duration|length)/i };
+const COLS: Record<string, RegExp> = { usual: /^(median|usual|typical|average).?views/i, creator: /^(creator|channel|account|author|username|handle|page|name)/i, platform: /^(platform|network|site)/i, title: /^(title|caption|text|description|video|post)(?!.*(url|link|id|date|time))/i, url: /(url|link|permalink)/i, at: /^(date|published|posted|created|upload|timestamp|time)/i, views: /^(views|plays|view.?count|impressions|reach)/i, likes: /^(likes|reactions|like.?count|favou?rites)/i, comments: /^(comments|replies|comment.?count)/i, shares: /^(shares|reposts|share.?count)/i, followers: /^(followers|subscribers|subs)/i, seconds: /^(seconds|duration|length)/i };
 /** "12.5K", "1,204", "3M+" */
 export const readNumber = (v: unknown): number | null => { if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? v : null; const m = /^\s*([\d.,]+)\s*([kmb])?\+?\s*$/i.exec(String(v ?? '')); if (!m) return null; const n = Number(m[1].replace(/,/g, '')); return Number.isFinite(n) ? Math.round(n * ({ k: 1e3, m: 1e6, b: 1e9 }[m[2]?.toLowerCase() as 'k'] || 1)) : null; };
 const readLength = (v: unknown): number | null => { const m = /^(?:(\d+):)?(\d{1,2}):(\d\d)$/.exec(String(v ?? '').trim()); return m ? Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) : readNumber(v); };
@@ -568,10 +571,27 @@ export function parseImport(text: string): { posts: ImportedPost[]; skipped: num
     const g = (k: string) => (col[k] ? r[col[k]!] : undefined), raw = g('at'), at = typeof raw === 'number' ? (raw < 1e11 ? raw * 1000 : raw) : Date.parse(String(raw ?? '')), url = /^https?:\/\//.test(String(g('url') ?? '')) ? String(g('url')) : null, title = String(g('title') ?? '').trim(), creator = String(g('creator') ?? '').trim();
     const views = readNumber(g('views')), likes = readNumber(g('likes'));
     if (!creator || (!title && !url) || !Number.isFinite(at) || (views == null && likes == null)) { skipped++; continue; }
-    posts.push({ creator: creator.slice(0, 200), platform: platformOf(g('platform'), url), title: (title || url!).slice(0, 500), url, at, views, likes, comments: readNumber(g('comments')), shares: readNumber(g('shares')), followers: readNumber(g('followers')), seconds: readLength(g('seconds')) });
+    posts.push({ creator: creator.slice(0, 200), platform: platformOf(g('platform'), url), title: (title || url!).slice(0, 500), url, at, views, likes, comments: readNumber(g('comments')), shares: readNumber(g('shares')), followers: readNumber(g('followers')), seconds: readLength(g('seconds')), usual: readNumber(g('usual')) || undefined });
   }
   return { posts, skipped: skipped + Math.max(0, recs.length - 5000), columns: Object.entries(col).filter(([, v]) => v).map(([k]) => k) };
 }
+
+/** places whose trends no free feed gives, so a person or an assistant brings them */
+export const BROUGHT = ['tiktok', 'instagram', 'threads', 'x', 'facebook'] as const;
+export type Brought = (typeof BROUGHT)[number];
+export interface Sound { id: string; platform: Brought; region: Region; title: string; artist: string; url: string | null; /** new videos a day that use it */ usesPerDay: number | null; viewsPerHour: number | null; /** change in views an hour, in percent, and over how many days */ growth: number | null; overDays: number | null; original: boolean; note: string; refs: Ref[]; source: string; firstAt: number; lastAt: number }
+/** one thing on each line, as copied from an app: “1. Sinulog 2027 | 1.2M | https://…” */
+export function parseSeen(text: string): { title: string; views: number | null; url: string | null }[] {
+  const out: { title: string; views: number | null; url: string | null }[] = [];
+  for (const raw of text.split(/\r?\n/).slice(0, 200)) {
+    const url = /https?:\/\/\S+/.exec(raw)?.[0] ?? null, parts = raw.replace(/https?:\/\/\S+/, '').split(/\s*[|\t]\s*/).map((x) => x.trim()).filter(Boolean), last = parts.length > 1 ? readNumber(parts[parts.length - 1].replace(/\s*(views|plays|posts)$/i, '')) : null;
+    const title = (last == null ? parts : parts.slice(0, -1)).join(' ').replace(/^\d{1,3}[.)]\s+/, '').slice(0, 200).trim();
+    if (title && !out.some((x) => x.title.toLowerCase() === title.toLowerCase())) out.push({ title, views: last, url });
+  }
+  return out;
+}
+/** “Title by Artist” or “Title - Artist” */
+export const splitSound = (s: string): { title: string; artist: string } => { const m = /^(.+?)\s+(?:by|[-–—])\s+(.+)$/i.exec(s); return m ? { title: m[1], artist: m[2] } : { title: s, artist: '' }; };
 
 // --- agents, alerts, reports --------------------------------------------------------------------
 export const AGENT_JOBS = { ideas: 'Suggest ideas', trends: 'New and fast-growing subjects', creators: 'Creators’ breakout posts', gaps: 'Gaps in what’s covered', declines: 'Saved ideas going stale', report: 'Write the daily report', performance: 'Write a performance report' } as const;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sameSubject, addDays, briefGaps, buildBrief, calibration, checkTitle, creatorStats, findGaps, forecast, isQuestion, learn, LENGTHS, linesFor, mentions, movement, newChannel, outliers, parseImport, patternOf, readNumber, relevance, repurpose, reviewClip, reviewText, scoreTopic, tierOf, topicKey, trendStage, APPROACHES, type CreatorPost, type Reading, type SocialItem, type Topic } from '../src';
+import { parseSeen, splitSound, sameSubject, addDays, briefGaps, buildBrief, calibration, checkTitle, creatorStats, findGaps, forecast, isQuestion, learn, LENGTHS, linesFor, mentions, movement, newChannel, outliers, parseImport, patternOf, readNumber, relevance, repurpose, reviewClip, reviewText, scoreTopic, tierOf, topicKey, trendStage, APPROACHES, type CreatorPost, type Reading, type SocialItem, type Topic } from '../src';
 
 const H = 3600_000, D = 24 * H, NOW = Date.parse('2027-01-02T00:00:00Z');
 const topic = (f: Partial<Topic> = {}, values: number[] = [], every = H): Topic => ({ id: 't1', key: 'price rice', title: 'rice price', region: 'PH', firstAt: NOW - 10 * H, lastAt: NOW, returned: false, seen: [{ source: 'google', value: values[values.length - 1] ?? 2000, url: null, at: NOW }], refs: [], readings: values.map((value, i): Reading => ({ value, source: 'google', at: NOW - (values.length - 1 - i) * every })), category: null, langs: null, checkedAt: NOW, ...f });
@@ -70,6 +70,15 @@ describe('titles, scripts and clips', () => {
 });
 
 describe('importing', () => {
+  it('reads trends copied from an app, one a line', () => {
+    expect(parseSeen('1. #Sinulog2027 | 1.2M views\nRice price cap\t https://a.test/x\n\nrice price cap\n2027 budget')).toEqual([{ title: '#Sinulog2027', views: 1_200_000, url: null }, { title: 'Rice price cap', views: null, url: 'https://a.test/x' }, { title: '2027 budget', views: null, url: null }]);
+    expect(splitSound('Dahan by December Avenue')).toEqual({ title: 'Dahan', artist: 'December Avenue' }); expect(splitSound('Solo')).toEqual({ title: 'Solo', artist: '' });
+  });
+  it('uses a creator’s usual views when the source gives them, and prefers its own working when it can', () => {
+    const now = 1e12, p = (id: string, views: number, usual: number | null = null): any => ({ creatorId: 'a', platform: 'tiktok', remoteId: id, url: null, title: id, at: now - 5 * 86400_000, format: 'short', seconds: 9, thumb: null, metrics: { views }, points: [], checkedAt: now, usual });
+    expect(outliers([p('x', 1000, 100)], now)[0]).toMatchObject({ multiple: 10, usual: 100, from: 0 }); expect(outliers([p('x', 1000)], now)).toEqual([]);
+    expect(outliers([p('x', 1000, 1), ...[1, 2, 3, 4, 5].map((i) => p(`o${i}`, 200))], now)[0]).toMatchObject({ multiple: 5, from: 5 });
+  });
   it('reads a spreadsheet export, counting what it can’t use', () => { const r = parseImport('\uFEFFChannel,Platform,Video title,Video URL,Published,Views,Likes,Subscribers,Duration\n"Ana, PH",YouTube,"Rice, ""explained""",https://youtu.be/abc,2026-12-01,"12,500",1.2K,5K,1:05\nBen,tiktok,No date,,never,5,5,,\n'); expect(r.skipped).toBe(1); expect(r.posts).toEqual([{ creator: 'Ana, PH', platform: 'youtube', title: 'Rice, "explained"', url: 'https://youtu.be/abc', at: Date.parse('2026-12-01'), views: 12500, likes: 1200, comments: null, shares: null, followers: 5000, seconds: 65 }]); });
   it('reads JSON and tabs', () => { expect(parseImport('{"rows":[{"creator":"A","title":"x","date":1764547200,"views":3,"url":"https://www.tiktok.com/@a/1"}]}').posts[0]).toMatchObject({ platform: 'tiktok', views: 3, at: 1764547200000 }); expect(parseImport('creator\ttitle\tdate\tviews\nA\tHello, all\t2026-01-01\t9').posts[0].title).toBe('Hello, all'); });
   it('doesn’t guess at numbers', () => { expect([readNumber('3M+'), readNumber('1.5k'), readNumber('lots'), readNumber(''), readNumber(-4)]).toEqual([3_000_000, 1500, null, null, null]); });

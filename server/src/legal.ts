@@ -12,7 +12,7 @@ export const privacyPage = shell('Privacy policy', `<h1>Privacy policy</h1><p cl
 <li><strong>What you write:</strong> tasks, notes, posts, and the pictures and videos you add for posts.</li>
 <li><strong>Calendars and reminders,</strong> if you turn them on: your private calendar links, a copy of their events, and the address your browser gives for notifications.</li>
 <li><strong>Social accounts you connect</strong> (such as Facebook, Instagram, Threads, YouTube and TikTok): the account’s name, picture, ID and follower count, the access the platform grants, and the text, links and public numbers of your own recent posts.</li>
-<li><strong>Research, if you use it:</strong> your channels’ descriptions, your ideas and reports, public trends and headlines, and for the creators you choose to watch, their public name, picture, follower count and recent posts with public figures.</li></ul>
+<li><strong>Research, if you use it:</strong> your channels’ descriptions, your ideas and reports, public trends and headlines, and for the creators you choose to watch or bring in, their public name, picture, follower count and recent posts with public figures.</li></ul>
 <p>Margin never sees your password for those platforms when you sign in on their own page. Access is stored encrypted.</p>
 <h2>What it’s used for</h2>
 <p>Only to run the features you use: saving your work, sending the posts you schedule, and showing you how they did. Data from a platform is not used for advertising or to build profiles of anyone.</p>

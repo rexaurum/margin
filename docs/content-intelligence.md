@@ -14,9 +14,25 @@ What it reads, how it scores, and what it can't know. Checked 2 January 2027.
 | News feeds | Rappler, GMA, Philstar, Inquirer, ABC, SBS, Guardian Australia, BBC, and any RSS or Atom feed you add | hourly | Used for coverage; headlines that match a keyword become subjects |
 | YouTube Data API | Search, popular lists, public channel figures | on request; watched channels every 3 to 8 hours | Through your own connected channel. Free: 100 searches and 10,000 units a day |
 | Instagram Business Discovery | Public figures of professional accounts | every 3 to 8 hours | Through your own connected account. Written from Meta's documented fields, not yet tried live |
-| CSV, JSON, assistant | Anything you bring | on request | The only way in for TikTok, Facebook, Threads and X |
+| CSV, JSON, *Add trends*, assistant | Anything you bring | on request | The way in for TikTok, Facebook, Threads and X |
 
-**Not available for free, so not offered:** TikTok, Facebook, Threads and X trends, trending sounds, viewers' ages, and anybody else's shares, saves, retention or completion.
+**Not available for free, so not offered:** viewers' ages, and anybody else's saves, retention or completion.
+
+### TikTok, Instagram, Threads, X and Facebook
+
+None of them gives an app like this a free feed of trends. Checked 2 January 2027:
+
+| | The platform's own way | Free way in |
+| --- | --- | --- |
+| TikTok | [Creative Center](https://ads.tiktok.com/help/article/creative-center) is a free web page for people, not a feed | Look and paste, or an assistant with a trend tool |
+| Instagram | [Hashtag search](https://developers.facebook.com/docs/features-reference/instagram-public-content-access) needs App Review, and its allowed uses are your own campaigns, brand and contests | The same |
+| X | The [trends endpoint](https://docs.x.com/x-api/getting-started/pricing) is pay per use | The same |
+| Threads | [Keyword search](https://developers.facebook.com/documentation/threads/keyword-search) is free after App Review. It lists posts without view or like counts, so there would be little to score | Look and paste |
+| Facebook | None | Look and paste |
+
+*Discover → Add trends* takes one subject or sound a line, or copies a request for an assistant. The assistant uses `save_trends` for subjects and sounds, and `save_creator_posts` for posts. With `usual_views` (the creator's median, when the source gives it), one post is enough to compare. People found that way aren't put on your watch list, and go after 30 days. Sounds go after 21.
+
+vidIQ's free plan gave 150 credits a month plus a daily 20 to claim when this was written, and a search costs 5. Margin doesn't scrape these apps itself: paid scrapers exist, and reading pages against a platform's terms could cost you the accounts you post from.
 
 ### YouTube's rules decide some of this
 
@@ -37,7 +53,7 @@ They are estimates, not chances of going viral. *Setup* shows whether higher sco
 
 **Stages** (new, emerging, accelerating, breakout, trending, peaking, saturated, declining, evergreen, resurfacing) come from the readings: `trendStage` in `shared/src/intel.ts`. Time windows are rules of thumb for each stage.
 
-**Breakout posts** compare a post with the middle of that creator's other posts at least two days old, the same format when there are five or more. Under five, nothing is shown.
+**Breakout posts** compare a post with the middle of that creator's other posts at least two days old, the same format when there are five or more. Under five, nothing is shown, unless the source gave the creator's usual views.
 
 **Forecasts** use a year of Wikipedia readers: a weekly rhythm plus a fading trend. Each is first replayed on its own past. If no trend beats "nothing changes", that's what it shows. The range is where 8 in 10 of those replays landed. Each forecast is kept and checked a week later.
 
@@ -53,7 +69,7 @@ Each channel starts with two: *Daily report* (5:47am) and *Watch for openings* (
 
 Order: your Anthropic key from *Accounts → Writing help*, then any providers added in *Setup*. If one fails or would pass a limit, the next is tried. The worst case is checked against the limits before each request (US$0.25 a day and US$3 a month to start with, for everyone on the server). Keys are encrypted like social tokens and stay with the address they were entered for. Without a provider, rules give you titles, hooks, a storyboard outline and sources, and leave the script empty, because rules can't know facts.
 
-Assistant tools: `content_research`, `content_idea`, `save_content_idea`, `save_creator_posts`. They can't post, schedule or delete.
+Assistant tools: `content_research`, `content_idea`, `save_content_idea`, `save_creator_posts`, `save_trends`. They can't post, schedule or delete.
 
 ## Storage and load
 
@@ -67,5 +83,5 @@ The update only adds tables named `intel_*`. The version before it ignores them,
 
 - **Real A/B tests of titles and thumbnails:** no platform offers this to apps. YouTube Studio has *Test and compare*.
 - **Watching someone else's video:** Margin can't download it. *Check a video* measures your own files; an assistant that can watch a link can do the rest.
-- **Trending sounds, viewers' ages and gender, others' retention:** no free, permitted source.
+- **Viewers' ages and gender, others' retention:** no free, permitted source.
 - **Reading comments under other people's posts:** paste some into *Check a script*.

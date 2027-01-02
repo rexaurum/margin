@@ -69,7 +69,7 @@ Set `MARGIN_PUBLIC_URL=https://your.domain` so the MCP links the app generates u
    - **Claude Code**: `claude mcp add --transport http margin https://…/mcp/mgn_m_…`
 3. Ask something like "What's on my Margin today?" or "Turn the action lines in my *Meeting minutes* note into tasks."
 
-**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `find_time` (free slots), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task` (also moves a card between lists, fills in custom fields, archives a card and sets *Up next*), `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects` (in use, or the archive), `show_board`, `create_project` (with its lists), `organise_project` (archive, restore, pin, colour, add lists), `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`, `social_overview`, `social_insights`, `draft_social_post`, `content_research`, `content_idea`, `save_content_idea`, `save_creator_posts`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
+**Tools:** `search`, `fetch`, `list_events` (connected calendars, read-only), `find_time` (free slots), `list_tasks`, `add_task` (accepts natural language; `parent_id` makes a subtask), `update_task` (also moves a card between lists, fills in custom fields, archives a card and sets *Up next*), `complete_task`, `reopen_task`, `delete_task` (moves to Trash), `list_projects` (in use, or the archive), `show_board`, `create_project` (with its lists), `organise_project` (archive, restore, pin, colour, add lists), `list_filters`, `list_templates`, `use_template`, `list_habits`, `mark_habit`, `week_summary`, `list_notes`, `create_note`, `append_to_note`, `convert_note_lines`, `social_overview`, `social_insights`, `draft_social_post`, `content_research`, `content_idea`, `save_content_idea`, `save_creator_posts`, `save_trends`. `convert_note_lines` defaults to a dry run that shows the proposals first. Every tool goes through the same idempotent operation pipeline as the app and only sees its own account's data.
 
 Treat a connection address like a password, and revoke it in Settings if it leaks. Revoked tokens stop working immediately. Full OAuth for connectors is planned.
 
@@ -100,11 +100,13 @@ Facebook, Instagram, Threads and Pinterest fetch your media from Margin, so `MAR
 | Page | What it's for |
 | --- | --- |
 | **Today** | Ideas, a report each morning, and alerts, under five questions: what to make, what's trending, what's next, how to make it, what to improve |
-| **Discover** | Every subject seen, with filters, gaps, a year of interest with a two-week estimate, and YouTube's own search and popular lists |
+| **Discover** | Every subject seen, with filters, gaps, trending sounds, a year of interest with a two-week estimate, and YouTube's own search and popular lists |
 | **Creators** | Accounts you watch, side-by-side comparison, and posts that did 2× to 1,000× a creator's usual |
 | **Ideas** | A board from *Discovered* to *Performance*, a calendar, and a full brief for each: script, storyboard, prompts, caption. One tap makes a note, a task or a draft post |
 | **Tools** | Hooks and titles in English, Tagalog, Taglish and Cebuano, a title checklist, and checks for a video (measured on your device) or a script |
 | **Setup** | Channels, agents and their schedules, sources, AI providers, spending limits |
+
+TikTok, Instagram, Threads, X and Facebook have no free feed of trends. **Discover → Add trends** takes what you've seen in the apps, or copies a request for an assistant that also has a trend tool connected (vidIQ's free plan works).
 
 It's free to run. Nothing is ever posted from here, and no AI is needed: a connected assistant can write the full briefs, or you can add an Anthropic key or any service that speaks the OpenAI chat format, within daily and monthly limits. Sources, scoring and limits are explained in [`docs/content-intelligence.md`](docs/content-intelligence.md).
 
@@ -141,7 +143,7 @@ web/      React + Vite PWA: IndexedDB store, durable outbox, sync loop, UI
 ## Tests
 
 ```bash
-npm test                     # 281 unit/integration tests (Research, Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
+npm test                     # 284 unit/integration tests (Research, Social Studio's engine and nine platforms, domain, boards, automations, the archive, up next, finding time, data safety, backups, habits, focus, review, note formatting and links, filters, templates, sync, merge, push, calendar, MCP over HTTP)
 npm run typecheck
 python3 e2e/anniversary.py   # 360px phone walkthrough (needs Python Playwright + Chrome, server on :8787)
 MARGIN_DATA_DIR=… python3 e2e/reminders.py   # push buttons, snooze, overdue (fresh data dir, same one as the server)

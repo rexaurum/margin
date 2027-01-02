@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { describeMove, GAP, movement, regionName, REGIONS, SOURCE, SOURCE_KINDS, TREND_STAGE, TREND_STAGES } from '@margin/shared';
+import { BROUGHT, describeMove, GAP, movement, platformName, regionName, REGIONS, SOURCE, SOURCE_KINDS, TREND_STAGE, TREND_STAGES, type Brought, type Channel, type Sound } from '@margin/shared';
 import { toast } from '../../../data/store';
 import { intel, type FoundTopic, type TubeVideo } from '../../../data/intel';
 import { I } from '../../../ui/icons';
-import { Sheet } from '../common';
+import { plural, Sheet } from '../common';
 import { ago, length, onDay, Mark, num, Outlook, Research, Spark, Stage, useAsync, useBusy, Working, type Ctx } from './parts';
 
 export const DiscoverPage = () => <Research>{(x) => <Discover key={x.c.id} {...x} />}</Research>;
@@ -13,27 +13,30 @@ type Sort = keyof typeof SORTS;
 const grow = (t: FoundTopic) => movement(t)?.perDay ?? -9;
 
 function Discover({ d, c, offline }: Ctx) {
-  const [params, setParams] = useSearchParams(), show = params.get('show') || 'subjects', open = params.get('topic'), to = (f: Record<string, string | null>) => { const p = new URLSearchParams(params); for (const [k, v] of Object.entries(f)) v ? p.set(k, v) : p.delete(k); setParams(p, { replace: true }); };
-  const { v, error, again } = useAsync(() => intel.discover(c.id), [c.id, c.updatedAt]), [q, setQ] = useState(''), [region, setRegion] = useState(''), [source, setSource] = useState(''), [stage, setStage] = useState(''), [fits, setFits] = useState(true), [sort, setSort] = useState<Sort>('opening'), [min, setMin] = useState(0), [quiet, setQuiet] = useState(100), [days, setDays] = useState(7), [sure, setSure] = useState(false), [more, setMore] = useState(false), [count, setCount] = useState(40);
+  const [params, setParams] = useSearchParams(), asked = params.get('show'), adding = asked === 'add', show = adding ? 'subjects' : asked || 'subjects', open = params.get('topic'), to = (f: Record<string, string | null>) => { const p = new URLSearchParams(params); for (const [k, v] of Object.entries(f)) v ? p.set(k, v) : p.delete(k); setParams(p, { replace: true }); };
+  const { v, error, again } = useAsync(() => intel.discover(c.id), [c.id, c.updatedAt]), [q, setQ] = useState(''), [region, setRegion] = useState(''), [source, setSource] = useState(''), [stage, setStage] = useState(''), [fits, setFits] = useState(true), [sort, setSort] = useState<Sort>('opening'), [min, setMin] = useState(0), [quiet, setQuiet] = useState(100), [days, setDays] = useState(7), [sure, setSure] = useState(false), [more, setMore] = useState(false), [count, setCount] = useState(40), [add, setAdd] = useState(adding);
+  const clear = () => { setRegion(''); setSource(''); setStage(''); setMin(0); setQuiet(100); setDays(7); setSure(false); };
   const list = useMemo(() => {
     const w = q.trim().toLowerCase(), by: Record<Sort, (t: FoundTopic) => number> = { opening: (t) => t.scores.opportunity.value ?? 0, viral: (t) => t.scores.viral.value ?? 0, growth: grow, fresh: (t) => t.firstAt, quiet: (t) => -(t.scores.competition.value ?? 101) };
     return (v?.topics || []).filter((t) => (!w || [t.title, ...t.refs.map((r) => r.title)].join(' ').toLowerCase().includes(w)) && (!region || t.region === region) && (!source || t.seen.some((s) => s.source === source)) && (!stage || t.scores.stage === stage) && (!fits || (t.scores.relevance?.value ?? 0) >= 50) && (t.scores.opportunity.value ?? 0) >= min && (t.scores.competition.value ?? 0) <= quiet && Date.now() - t.firstAt < days * 86400_000 + 3600_000 * 24 && (!sure || t.scores.confidence.level !== 'low')).sort((a, b) => by[sort](b) - by[sort](a)).filter((t, i, l) => !!region || l.findIndex((x) => x.key === t.key) === i);
   }, [v, q, region, source, stage, fits, sort, min, quiet, days, sure]);
   const regions = [...new Set((v?.topics || []).map((t) => t.region))].sort(), set = [region, source, stage, min, quiet < 100, days < 7, sure].filter(Boolean).length;
   return <>
-    <div className="row ri-filter"><div className="seg" role="group" aria-label="Show">{([['subjects', 'Subjects'], ['gaps', 'Gaps'], ['youtube', 'YouTube']] as const).map(([k, n]) => <button key={k} aria-pressed={show === k} onClick={() => to({ show: k === 'subjects' ? null : k })}>{n}</button>)}</div>
+    <div className="row ri-filter"><div className="seg" role="group" aria-label="Show">{([['subjects', 'Subjects'], ['gaps', 'Gaps'], ['sounds', 'Sounds'], ['youtube', 'YouTube']] as const).map(([k, n]) => <button key={k} aria-pressed={show === k} onClick={() => to({ show: k === 'subjects' ? null : k })}>{n}</button>)}</div>{show !== 'youtube' && <button className="btn" disabled={offline} onClick={() => setAdd(true)}><I.plus width={17} height={17} /> Add trends</button>}
       {show === 'subjects' && <><input className="st-in ri-find" type="search" aria-label="Search subjects" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /><select className="st-in" aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>{Object.entries(SORTS).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><button className="btn" aria-expanded={more} onClick={() => setMore(!more)}><I.filter width={17} height={17} /> Filters{set ? ` · ${set}` : ''}</button></>}</div>
     {show === 'subjects' && <>
       <div className="toggles"><button className="toggle" aria-pressed={fits} onClick={() => setFits(!fits)}>Fits {c.name}</button>{(['breakout', 'accelerating', 'emerging'] as const).map((s) => <button key={s} className="toggle" aria-pressed={stage === s} onClick={() => setStage(stage === s ? '' : s)}>{TREND_STAGE[s].name}</button>)}</div>
       {more && <div className="builder ri-more"><div className="row"><label>Country<select value={region} onChange={(e) => setRegion(e.target.value)}><option value="">Anywhere</option>{regions.map((r) => <option key={r} value={r}>{regionName(r)}</option>)}</select></label><label>Seen on<select value={source} onChange={(e) => setSource(e.target.value)}><option value="">Any source</option>{SOURCE_KINDS.filter((s) => s !== 'import').map((s) => <option key={s} value={s}>{SOURCE[s].name}</option>)}</select></label><label>Stage<select value={stage} onChange={(e) => setStage(e.target.value)}><option value="">Any stage</option>{TREND_STAGES.map((s) => <option key={s} value={s}>{TREND_STAGE[s].name}</option>)}</select></label></div>
         <div className="row"><label>Opening at least<input type="number" min={0} max={100} value={min} onChange={(e) => setMin(Number(e.target.value) || 0)} /></label><label>Competition at most<input type="number" min={0} max={100} value={quiet} onChange={(e) => setQuiet(e.target.value === '' ? 100 : Number(e.target.value))} /></label><label>First seen<select value={days} onChange={(e) => setDays(Number(e.target.value))}><option value={0}>Today</option><option value={2}>In three days</option><option value={7}>Any time</option></select></label></div>
-        <label className="ri-tick"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /><span>Only where the evidence is fair or better</span></label><button type="button" className="btn" onClick={() => { setRegion(''); setSource(''); setStage(''); setMin(0); setQuiet(100); setDays(7); setSure(false); }}>Clear filters</button></div>}
+        <label className="ri-tick"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /><span>Only where the evidence is fair or better</span></label><button type="button" className="btn" onClick={clear}>Clear filters</button></div>}
       {error ? <p className="notice" role="alert">{error} <button className="btn" onClick={again}>Try again</button></p> : !v ? <p className="empty" role="status">Loading…</p> : list.length ? <ul className="pub-list ri-topics">{list.slice(0, count).map((t) => <Row key={t.id} t={t} onOpen={() => to({ topic: t.id })} />)}</ul>
         : <div className="empty"><p>{!v.topics.length ? 'Nothing has been read yet. The first round takes a few minutes.' : fits ? `None of the ${v.total} subjects Margin has now fits ${c.name}. Broader keywords help, or look at everything.` : 'Nothing matches these filters.'}</p>{fits && v.topics.length > 0 && <button className="btn" onClick={() => setFits(false)}>Show everything</button>}</div>}
       {list.length > count && <button className="btn" onClick={() => setCount(count + 60)}>Show more of {list.length}</button>}
     </>}
     {show === 'gaps' && (!v ? <p className="empty" role="status">{error || 'Loading…'}</p> : v.gaps.length ? <ul className="pub-list">{v.gaps.map((g, i) => <GapRow key={i} g={g} c={c.id} off={offline} onOpen={g.topicId ? () => to({ topic: g.topicId }) : undefined} />)}</ul> : <p className="empty">No gaps stand out for {c.name} right now.</p>)}
+    {show === 'sounds' && <Sounds d={d} c={c} offline={offline} onAdd={() => setAdd(true)} />}
     {show === 'youtube' && <YouTube d={d} c={c} offline={offline} />}
+    {add && <AddTrends c={c} d={d} offline={offline} start={show === 'sounds' ? 'sounds' : 'subjects'} onClose={(k) => { setAdd(false); if (adding || k) to({ show: k === 'sounds' || (!k && show === 'sounds') ? 'sounds' : null }); if (k === 'subjects') { clear(); setQ(''); setFits(false); setSort('fresh'); again(); } }} />}
     {open && <TopicSheet id={open} c={c} offline={offline} d={d} onClose={() => to({ topic: null })} />}
   </>;
 }
@@ -62,6 +65,38 @@ function TopicSheet({ id, c, d, offline, onClose }: { id: string; onClose: () =>
       {(x.topic.refs.length > 0 || x.related.length > 0) && <><h3>Headlines</h3><ul className="ri-items">{[...x.topic.refs, ...x.related.filter((r) => !x.topic.refs.some((y) => y.url === r.url))].slice(0, 12).map((r) => <li key={r.url}><a href={r.url} target="_blank" rel="noreferrer">{r.title}</a><span className="small muted">{r.source}</span></li>)}</ul></>}
     </div>}</Sheet>
   );
+}
+
+function Sounds({ d, c, offline, onAdd }: { onAdd: () => void } & Ctx) {
+  const [plat, setPlat] = useState(''), [busy, run] = useBusy(), on = [...new Set(d.sounds.map((s) => s.platform))], l = d.sounds.filter((s) => !plat || s.platform === plat).sort((a, b) => Number(b.region === c.country) - Number(a.region === c.country) || (b.usesPerDay ?? 0) - (a.usesPerDay ?? 0) || b.lastAt - a.lastAt);
+  const facts = (s: Sound) => [s.usesPerDay != null && `${num(s.usesPerDay)} new videos a day`, s.viewsPerHour != null && `${num(Math.round(s.viewsPerHour))} views an hour`, s.growth != null && `${s.growth >= 0 ? 'up' : 'down'} ${Math.abs(Math.round(s.growth))}%${s.overDays ? ` in ${s.overDays} days` : ''}`].filter(Boolean).join(' · ');
+  if (!d.sounds.length) return <div className="empty"><p>No app shares its trending sounds for free.<br />Add ones you’ve seen, or let your assistant look them up.</p><button className="btn primary" disabled={offline} onClick={onAdd}>Add sounds</button></div>;
+  return <>
+    {on.length > 1 && <div className="toggles">{on.map((p) => <button key={p} className="toggle" aria-pressed={plat === p} onClick={() => setPlat(plat === p ? '' : p)}>{platformName(p)}</button>)}</div>}
+    <ul className="pub-list">{l.map((s) => <li key={s.id} className="pub-acc"><span className="grow">{s.url ? <a className="title" href={s.url} target="_blank" rel="noreferrer">{s.title}</a> : <span className="title">{s.title}</span>}{s.artist && <span className="small">{s.artist}</span>}<span className="small muted">{platformName(s.platform)}, {regionName(s.region)}{facts(s) ? ` · ${facts(s)}` : ''}</span>{s.note && <span className="small">{s.note}</span>}<span className="small muted">{s.refs.map((r, i) => <span key={r.url}><a href={r.url} target="_blank" rel="noreferrer">Example {i + 1}</a> · </span>)}{s.source === 'you' ? 'Added by you' : `From ${s.source}`}, {ago(s.lastAt)}</span></span><button className="icon-btn" aria-label={`Remove ${s.title}`} disabled={!!busy || offline} onClick={() => run(s.id, () => intel.removeSound(s.id))}><I.x width={18} height={18} /></button></li>)}</ul>
+    <p className="small muted">Check a song is cleared for your account before using it, above all on a business account. Sounds go after three weeks without an update.</p>
+  </>;
+}
+
+const LOOK: Record<Brought, { url: string; where: string } | null> = { tiktok: { url: 'https://ads.tiktok.com/creative/creativeCenter/trends/hashtag', where: 'TikTok Creative Center' }, x: { url: 'https://x.com/explore/tabs/trending', where: 'X’s Explore page' }, threads: { url: 'https://www.threads.com/search', where: 'Threads’ search page' }, instagram: null, facebook: null };
+/** something to paste into an assistant that has Margin and a trend tool connected */
+const request = (c: Channel) => `Bring fresh trends into Margin for my channel “${c.name}”.
+1. Read content_research in Margin for this channel, to see what fits it.
+2. With a trend tool I’ve connected (such as vidIQ), look for posts in this niche that did far better than usual on TikTok and Instagram, trending sounds for ${regionName(c.country)}, and what’s taking off on X. Check my credits first, use only free ones, and stop when they run out.
+3. Save posts with save_creator_posts, with usual_views when the tool gives the creator’s median. Save subjects and sounds with save_trends. Use the figures exactly as given and name the tool as the source.
+4. Tell me the three best openings. Don’t post or schedule anything.`;
+function AddTrends({ c, offline, start, onClose }: { start: 'subjects' | 'sounds'; onClose: (kind?: 'subjects' | 'sounds') => void } & Ctx) {
+  const [platform, setPlatform] = useState<Brought>('tiktok'), [region, setRegion] = useState(c.country), [kind, setKind] = useState(start), [text, setText] = useState(''), [busy, run] = useBusy(), look = LOOK[platform];
+  const ask = async () => { try { await navigator.clipboard.writeText(request(c)); toast('Copied. Paste it to Claude or ChatGPT.'); } catch { toast('Couldn’t copy. Your browser didn’t allow it.'); } };
+  return <Sheet title="Add trends" onClose={() => onClose()}>
+    <h3>Let your assistant look</h3><p className="muted">If Claude or ChatGPT is connected to Margin and to a trend tool, it can fill this in for you.</p><button className="btn" onClick={ask}>Copy a request for your assistant</button>
+    <h3>Or add what you’ve seen</h3><form className="builder" onSubmit={(e) => { e.preventDefault(); run('s', async () => { const r = await intel.addSeen({ platform, region, kind, text }); toast(`${plural(r.added, kind === 'sounds' ? 'sound' : 'subject')} added`); onClose(kind); }); }}>
+      <div className="seg" role="group" aria-label="What">{([['subjects', 'Subjects'], ['sounds', 'Sounds']] as const).map(([k, n]) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>{n}</button>)}</div>
+      <div className="row"><label>Seen on<select value={platform} onChange={(e) => setPlatform(e.target.value as Brought)}>{BROUGHT.map((p) => <option key={p} value={p}>{platformName(p)}</option>)}</select></label><label>Country<select value={region} onChange={(e) => setRegion(e.target.value)}>{REGIONS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>
+      {look && <p className="small"><a href={look.url} target="_blank" rel="noreferrer">Open {look.where}</a> <span className="muted">to see what’s trending, free.</span></p>}
+      <label>One on each line<textarea rows={6} value={text} placeholder={kind === 'sounds' ? 'Song title by Artist\nAnother title by Artist' : '#Sinulog2027 | 1.2M\nRice price cap'} onChange={(e) => setText(e.target.value)} /></label>
+      <p className="small muted">{kind === 'sounds' ? 'A link can go at the end of a line.' : 'A view count after | and a link are optional. Add the same ones again later and Margin shows how they moved.'}</p>
+      <button className="btn primary" disabled={!!busy || offline || text.trim().length < 2}>{busy ? 'Adding…' : 'Add'}</button></form></Sheet>;
 }
 
 const CATS = [['', 'Everything'], ['10', 'Music'], ['20', 'Gaming'], ['17', 'Sport'], ['23', 'Comedy'], ['24', 'Entertainment'], ['25', 'News'], ['27', 'Education'], ['28', 'Science and technology'], ['1', 'Film and animation'], ['22', 'People and blogs']] as const;

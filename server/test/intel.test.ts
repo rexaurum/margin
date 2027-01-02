@@ -205,6 +205,20 @@ describe('a connected assistant', () => {
     expect((await call('save_content_idea', { id, script: 'Kumpleto', caption: 'Bigas', refs: [{ title: 'PSA', url: 'https://psa.gov.ph/' }] })).text).toMatch(/Saved/); const i = (await go('get', '')).body.ideas.find((x: any) => x.id === id); expect(i).toMatchObject({ by: 'assistant', brief: { script: 'Kumpleto' } }); expect(i.brief.hooks.length).toBe(5); expect(i.brief.refs[0].url).toBe('https://psa.gov.ph/');
     expect((await call('content_idea', { id })).text).toMatch(/Kumpleto/); expect((await call('save_content_idea', { title: 'x' })).bad).toBe(true); expect((await request(app).get('/api/social').set(auth)).body.posts).toEqual([]);
   });
+  it('brings in trends, sounds and one-off breakout posts from places with no free feed', async () => {
+    await go('put', `/channels/${CH}`, stats); const call = await client(), date = new Date(now - 4 * DAY).toISOString();
+    expect((await call('save_trends', { source: 'vidIQ', platform: 'tiktok', region: 'PH', subjects: [{ title: 'Rice price cap', views: 900000 }], sounds: [{ title: 'Ulti', artist: 'Grizzy', uses_per_day: 116, growth_percent: 123.5, over_days: 14, url: 'https://www.tiktok.com/music/x-1' }] })).text).toMatch(/1 subject and 1 sound from TikTok, Philippines/);
+    const post = (creator: string, views: number, usual_views?: number) => ({ creator, platform: 'instagram', title: `${creator} rice`, url: `https://www.instagram.com/reel/${creator}`, date, views, usual_views });
+    expect((await call('save_creator_posts', { source: 'vidIQ', posts: [post('nerdy', 140400, 1900), post('alone', 5000)] })).text).toMatch(/73\.9× usual \(1,900\) · nerdy/);
+    const d = (await go('get', '')).body; expect(d.sounds).toMatchObject([{ title: 'Ulti', artist: 'Grizzy', usesPerDay: 116, source: 'vidIQ', region: 'PH' }]); expect(d.creators.map((x: any) => [x.name, x.via]).sort()).toEqual([['alone', 'import'], ['nerdy', 'found']]);
+    expect((await call('content_research', {})).text).toMatch(/Ulti by Grizzy · TikTok · Philippines · 116 new videos a day · views an hour \+124%/);
+    const t = (await go('get', `/discover?channel=${CH}`)).body.topics.find((x: any) => x.title === 'Rice price cap'); expect(t.seen[0]).toMatchObject({ source: 'tiktok', value: 900000 });
+    now += 3 * HOUR; await call('save_trends', { source: 'vidIQ', platform: 'tiktok', region: 'PH', subjects: [{ title: 'Rice price cap', views: 1800000 }] }); expect((await go('get', `/topics/${t.id}?channel=${CH}`)).body.topic.readings).toHaveLength(2);
+    expect((await call('save_trends', { source: 'vidIQ', platform: 'tiktok', region: 'Mars', subjects: [{ title: 'No such place' }] })).bad).toBe(true); expect((await call('save_trends', { source: 'vidIQ', platform: 'x' })).bad).toBe(true);
+    expect((await go('post', '/seen', { platform: 'x', region: 'AU', kind: 'sounds', text: '1. Dahan by December Avenue https://x.com/a\n\nSolo' })).body).toMatchObject({ added: 2 }); const own = (await go('get', '')).body.sounds.find((s: any) => s.title === 'Dahan'); expect(own).toMatchObject({ artist: 'December Avenue', url: 'https://x.com/a', source: 'you', usesPerDay: null });
+    await go('delete', `/sounds/${own.id}`); expect((await go('get', '')).body.sounds).toHaveLength(2);
+    now += 31 * DAY; social.intel.tidy(); const later = (await go('get', '')).body; expect(later.sounds).toEqual([]); expect(later.creators.map((x: any) => x.name)).toEqual(['alone']);
+  });
   it('brings figures in, named for where they came from', async () => {
     await go('put', `/channels/${CH}`, stats); const call = await client(), posts = Array.from({ length: 8 }, (_, i) => ({ creator: 'Cai', platform: 'youtube', title: `V${i}`, date: new Date(now - (i + 3) * DAY).toISOString(), views: i ? 100 : 5000 })); expect((await call('save_creator_posts', { source: 'vidIQ', posts })).text).toMatch(/50\.0× usual/); expect((await go('get', '')).body.creators[0]).toMatchObject({ via: 'import', raw: false, note: 'From vidIQ, by your assistant' });
   });

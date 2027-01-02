@@ -3,7 +3,7 @@
 // reports. It never posts anything. Each account's research is its own.
 
 import crypto from 'node:crypto';
-import { addDays, AGENT_JOBS, bestTimes, briefGaps, briefMarkdown, buildBrief, calibration, CHANNEL_TEMPLATES, compactNum, creatorStats, describeSlot, dow, emptySocial, engagement, audience, findGaps, forecast, IDEA_STAGES, instantToLocal, isValidDate, learn, lengthName, lifts, localToInstant, markdownToBlocks, mentions, movement, newChannel, newOp, outliers, parseImport, patternOf, PATTERN, platformName, PLATFORMS, regionName, REGIONS, relevance, sameSubject, inRegion, isGrave, isGeneric, describeMove, MONTHS, reportMarkdown, REPURPOSE, repurpose, scoreTopic, SOURCE, topicKey, topItems, TREND_STAGE, uid as makeId, wordsOf, FORMAT,
+import { BROUGHT, MIN_USUAL, parseSeen, splitSound, type Brought, type Sound, addDays, AGENT_JOBS, bestTimes, briefGaps, briefMarkdown, buildBrief, calibration, CHANNEL_TEMPLATES, compactNum, creatorStats, describeSlot, dow, emptySocial, engagement, audience, findGaps, forecast, IDEA_STAGES, instantToLocal, isValidDate, learn, lengthName, lifts, localToInstant, markdownToBlocks, mentions, movement, newChannel, newOp, outliers, parseImport, patternOf, PATTERN, platformName, PLATFORMS, regionName, REGIONS, relevance, sameSubject, inRegion, isGrave, isGeneric, describeMove, MONTHS, reportMarkdown, REPURPOSE, repurpose, scoreTopic, SOURCE, topicKey, topItems, TREND_STAGE, uid as makeId, wordsOf, FORMAT,
   type Agent, type AgentJob, type Alert, type Around, type Channel, type CreatorPost, type DayValue, type Forecast, type Gap, type Idea, type IdeaScore, type IdeaStage, type ImportedPost, type Platform, type Reading, type Report, type ReportItem, type RepurposeKind, type SocialItem, type SourceKind, type Topic, type TopicScores } from '@margin/shared';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
@@ -22,7 +22,7 @@ import { addressOf, defaults, findArticle, googleFor, isNews, parseSource, readF
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 interface SourceRow { id: string; user_id: string; kind: SourceKind; name: string; region: string; url: string; minutes: number; active: number; own: number; next_at: number; ok_at: number | null; fails: number; error: string | null; found: number | null }
 interface TopicRow { id: string; user_id: string; key: string; region: string; title: string; data: string; first_at: number; last_at: number; returned: number }
-interface CreatorRow { id: string; user_id: string; platform: Platform; remote_id: string; name: string; handle: string; photo: string | null; url: string | null; followers: number | null; via: 'api' | 'import'; channels: string; note: string; next_at: number; ok_at: number | null; fails: number; error: string | null; created_at: string }
+interface CreatorRow { id: string; user_id: string; platform: Platform; remote_id: string; name: string; handle: string; photo: string | null; url: string | null; followers: number | null; via: 'api' | 'import' | 'found'; channels: string; note: string; next_at: number; ok_at: number | null; fails: number; error: string | null; created_at: string }
 interface HistoryRow { key: string; term: string; project: string | null; title: string | null; langs: string; days: string; read_at: number; error: string | null }
 export interface IntelPrefs { regions: string[]; keepDays: number; notify: boolean }
 type Scored = { topic: Topic; scores: TopicScores };
@@ -200,11 +200,11 @@ export function createIntel(d: IntelDeps) {
     const rows = creatorRows(u).filter((r) => !ids || ids.includes(r.id)), by = new Map(rows.map((r) => [r.id, r])), pts = new Map<string, { at: number; views: number }[]>();
     if (!rows.length) return [];
     for (const p of db.prepare('SELECT p.* FROM intel_post_points p JOIN intel_creators c ON c.id=p.creator_id WHERE c.user_id=? ORDER BY p.at').all(u) as any[]) { const k = p.creator_id + p.remote_id, l = pts.get(k); if (l) l.push({ at: p.at, views: p.views }); else pts.set(k, [{ at: p.at, views: p.views }]); }
-    return (db.prepare('SELECT p.* FROM intel_posts p JOIN intel_creators c ON c.id=p.creator_id WHERE c.user_id=? ORDER BY p.at DESC LIMIT 6000').all(u) as any[]).filter((p) => by.has(p.creator_id)).map((p): CreatorPost => ({ creatorId: p.creator_id, platform: by.get(p.creator_id)!.platform, remoteId: p.remote_id, url: p.url, title: p.title, at: p.at, format: p.format, seconds: p.seconds, thumb: p.thumb, metrics: JSON.parse(p.metrics), points: pts.get(p.creator_id + p.remote_id) || [], checkedAt: p.checked_at }));
+    return (db.prepare('SELECT p.* FROM intel_posts p JOIN intel_creators c ON c.id=p.creator_id WHERE c.user_id=? ORDER BY p.at DESC LIMIT 6000').all(u) as any[]).filter((p) => by.has(p.creator_id)).map((p): CreatorPost => ({ creatorId: p.creator_id, platform: by.get(p.creator_id)!.platform, remoteId: p.remote_id, url: p.url, title: p.title, at: p.at, format: p.format, seconds: p.seconds, thumb: p.thumb, metrics: JSON.parse(p.metrics), points: pts.get(p.creator_id + p.remote_id) || [], checkedAt: p.checked_at, usual: p.usual }));
   }
-  function putPosts(id: string, list: SeenPost[], at: number) {
-    const put = db.prepare('INSERT INTO intel_posts VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(creator_id,remote_id) DO UPDATE SET url=excluded.url, title=excluded.title, seconds=excluded.seconds, thumb=excluded.thumb, metrics=excluded.metrics, checked_at=excluded.checked_at'), point = db.prepare('INSERT OR REPLACE INTO intel_post_points VALUES (?,?,?,?)');
-    for (const p of list) { if (!p.at) continue; put.run(id, p.remoteId, p.url, p.title.slice(0, 500), p.at, p.format, p.seconds, p.thumb, JSON.stringify(p.metrics), at); const v = audience(p.metrics); if (v != null && at - p.at < 14 * DAY) point.run(id, p.remoteId, at, v); }
+  function putPosts(id: string, list: (SeenPost & { usual?: number | null })[], at: number) {
+    const put = db.prepare('INSERT INTO intel_posts VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(creator_id,remote_id) DO UPDATE SET url=excluded.url, title=excluded.title, seconds=excluded.seconds, thumb=excluded.thumb, metrics=excluded.metrics, checked_at=excluded.checked_at, usual=COALESCE(excluded.usual, usual)'), point = db.prepare('INSERT OR REPLACE INTO intel_post_points VALUES (?,?,?,?)');
+    for (const p of list) { if (!p.at) continue; put.run(id, p.remoteId, p.url, p.title.slice(0, 500), p.at, p.format, p.seconds, p.thumb, JSON.stringify(p.metrics), at, p.usual ?? null); const v = audience(p.metrics); if (v != null && at - p.at < 14 * DAY) point.run(id, p.remoteId, at, v); }
   }
   async function addCreator(u: string, raw0: string, platform: Platform | null, forChannels: string[]) {
     const h = readHandle(raw0, platform);
@@ -235,17 +235,30 @@ export function createIntel(d: IntelDeps) {
   function importPosts(u: string, list: ImportedPost[], forChannels: string[], note: string) {
     const at = now(), groups = new Map<string, ImportedPost[]>();
     for (const p of list) { if (!p.platform) continue; const k = `${p.platform}|${p.creator.toLowerCase()}`; groups.set(k, [...(groups.get(k) || []), p]); }
-    if (creatorRows(u).length + groups.size > 300) throw new Refuse(400, 'That would be more than 300 creators. Import fewer at a time.');
+    // one good post from somebody nobody asked to watch: keep the post, don't call them watched
+    const loose = (l: ImportedPost[]) => l.length <= MIN_USUAL && l.every((p) => p.usual);
+    if (creatorRows(u).filter((r) => r.via !== 'found').length + [...groups.values()].filter((l) => !loose(l)).length > 300) throw new Refuse(400, 'That would be more than 300 creators. Import fewer at a time.');
     db.transaction(() => {
       for (const [k, l] of groups) {
         const platform = k.split('|')[0] as Platform, remote = `import:${k.split('|')[1]}`, last = l.map((x) => x.followers).filter((x): x is number => x != null).pop() ?? null;
-        db.prepare(`INSERT INTO intel_creators (id,user_id,platform,remote_id,name,handle,followers,via,channels,note,ok_at,next_at,created_at) VALUES (?,?,?,?,?,?,?,'import',?,?,?,?,?) ON CONFLICT(user_id,platform,remote_id) DO UPDATE SET followers=COALESCE(excluded.followers, followers), note=excluded.note, ok_at=excluded.ok_at, channels=excluded.channels`).run(crypto.randomUUID(), u, platform, remote, l[0].creator, l[0].creator, last, JSON.stringify(forChannels), note.slice(0, 200), at, Number.MAX_SAFE_INTEGER, iso());
+        db.prepare(`INSERT INTO intel_creators (id,user_id,platform,remote_id,name,handle,followers,via,channels,note,ok_at,next_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,platform,remote_id) DO UPDATE SET via=CASE WHEN excluded.via='import' THEN 'import' ELSE via END, followers=COALESCE(excluded.followers, followers), note=excluded.note, ok_at=excluded.ok_at, channels=excluded.channels`).run(crypto.randomUUID(), u, platform, remote, l[0].creator, l[0].creator, last, loose(l) ? 'found' : 'import', JSON.stringify(forChannels), note.slice(0, 200), at, Number.MAX_SAFE_INTEGER, iso());
         const { id } = db.prepare('SELECT id FROM intel_creators WHERE user_id=? AND platform=? AND remote_id=?').get(u, platform, remote) as { id: string };
-        putPosts(id, l.map((p) => ({ remoteId: crypto.createHash('sha1').update(p.url || `${p.title}|${p.at}`).digest('hex').slice(0, 20), url: p.url, title: p.title, at: p.at, format: p.seconds != null && p.seconds > 180 ? 'video' : p.seconds != null || /shorts\/|\/reel|tiktok/.test(p.url || '') ? 'short' : 'video', seconds: p.seconds, thumb: null, metrics: { views: p.views, likes: p.likes, comments: p.comments, shares: p.shares } })), at);
+        putPosts(id, l.map((p) => ({ remoteId: crypto.createHash('sha1').update(p.url || `${p.title}|${p.at}`).digest('hex').slice(0, 20), url: p.url, title: p.title, at: p.at, format: p.seconds != null && p.seconds > 180 ? 'video' : p.seconds != null || /shorts\/|\/reel|tiktok/.test(p.url || '') ? 'short' : 'video', seconds: p.seconds, thumb: null, metrics: { views: p.views, likes: p.likes, comments: p.comments, shares: p.shares }, usual: p.usual ?? null })), at);
       }
     })();
+    db.prepare(`DELETE FROM intel_creators WHERE user_id=? AND via='found' AND id NOT IN (SELECT id FROM intel_creators WHERE user_id=? AND via='found' ORDER BY ok_at DESC, rowid DESC LIMIT 300)`).run(u, u);
     version++; fresh.add(u);
     return groups.size;
+  }
+
+  // --- trends and sounds from places with no free feed, brought in by a person or an assistant ------
+  const sounds = (u: string): Sound[] => (db.prepare('SELECT * FROM intel_sounds WHERE user_id=? ORDER BY last_at DESC, rowid LIMIT 200').all(u) as { id: string; data: string; first_at: number; last_at: number }[]).map((r) => ({ ...JSON.parse(r.data), id: r.id, firstAt: r.first_at, lastAt: r.last_at }));
+  function bringTrends(u: string, platform: Brought, region: string, source: string, f: { subjects?: { title: string; views?: number | null; url?: string | null; refs?: { title: string; url: string }[] }[]; sounds?: (Partial<Sound> & { title: string })[] }) {
+    const at = now(), put = db.prepare('INSERT INTO intel_sounds VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET data=excluded.data, last_at=excluded.last_at');
+    const n = ingest(u, platform, region, (f.subjects || []).map((x) => ({ title: x.title, value: x.views ?? null, url: x.url ?? null, refs: (x.refs || []).map((r) => ({ ...r, source })) })), at);
+    db.transaction(() => { for (const s of f.sounds || []) { const d = { platform, region, title: s.title.slice(0, 200), artist: (s.artist || '').slice(0, 200), url: s.url ?? null, usesPerDay: s.usesPerDay ?? null, viewsPerHour: s.viewsPerHour ?? null, growth: s.growth ?? null, overDays: s.overDays ?? null, original: !!s.original, note: (s.note || '').slice(0, 300), refs: (s.refs || []).slice(0, 3), source: source.slice(0, 100) }; put.run(crypto.randomUUID(), u, `${platform}|${region}|${d.title.toLowerCase()}|${d.artist.toLowerCase()}`, JSON.stringify(d), at, at); } })();
+    version++; fresh.add(u);
+    return { subjects: n, sounds: f.sounds?.length ?? 0 };
   }
   function creators(u: string) {
     const all = posts(u), tz = tzOf(u), days = db.prepare('SELECT x.creator_id AS id, x.date, x.followers FROM intel_creator_days x JOIN intel_creators c ON c.id=x.creator_id WHERE c.user_id=? ORDER BY x.date').all(u) as { id: string; date: string; followers: number }[];
@@ -402,6 +415,8 @@ export function createIntel(d: IntelDeps) {
       const keep = now() - prefs(u).keepDays * DAY;
       db.prepare('DELETE FROM intel_topics WHERE user_id=? AND last_at<?').run(u, keep);
       db.prepare('DELETE FROM intel_topics WHERE user_id=? AND id NOT IN (SELECT id FROM intel_topics WHERE user_id=? ORDER BY last_at DESC LIMIT 3000)').run(u, u);
+      db.prepare('DELETE FROM intel_sounds WHERE user_id=? AND last_at<?').run(u, now() - 21 * DAY);
+      db.prepare(`DELETE FROM intel_creators WHERE user_id=? AND via='found' AND ok_at<?`).run(u, now() - 30 * DAY);
       db.prepare('DELETE FROM intel_posts WHERE checked_at<? AND creator_id IN (SELECT id FROM intel_creators WHERE user_id=?)').run(keep, u);
       db.prepare(`UPDATE intel_ideas SET stage='dismissed' WHERE user_id=? AND stage='discovered' AND updated_at<?`).run(u, new Date(now() - 5 * DAY).toISOString()); // never picked up, and trends move on
       db.prepare(`UPDATE intel_ideas SET data='{}' WHERE user_id=? AND stage='dismissed' AND updated_at<? AND data<>'{}'`).run(u, new Date(now() - 2 * DAY).toISOString()); // only the subject stays, so it isn't suggested again
@@ -464,7 +479,7 @@ export function createIntel(d: IntelDeps) {
     const list = ai.list(), l = ai.limits();
     return {
       channels: channels(u), ideas: ideas(u), agents: agents(u), sources: sources(u), alerts: alerts(u), prefs: prefs(u),
-      reports: reports(u).map((r, i) => (i < 12 ? r : { ...r, sections: [] })), creators: creators(u), owner: d.isOwner(u),
+      reports: reports(u).map((r, i) => (i < 12 ? r : { ...r, sections: [] })), creators: creators(u), sounds: sounds(u), owner: d.isOwner(u),
       ai: { providers: list.map((p) => ({ ...p, base: d.isOwner(u) ? p.base : '' })), limits: l, spent: ai.spent(), estimate: ai.estimate() }, usage: ai.usage(u), accuracy: accuracy(u), calibration: calibration(ideas(u)),
       // connected accounts that no channel looks after yet
       suggestions: (() => { const taken = new Set(channels(u).flatMap((c) => c.accounts)), by = new Map<string, { name: string; accounts: string[] }>(); for (const a of d.accounts.rows(u)) if (!taken.has(a.id)) { const k = a.name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), x = by.get(k) || { name: a.name, accounts: [] }; x.accounts.push(a.id); by.set(k, x); } return [...by.values()]; })(),
@@ -493,8 +508,10 @@ export function createIntel(d: IntelDeps) {
     r.get('/posts', does((q, u) => { const rows = creatorRows(u), id = typeof q.query.creator === 'string' ? q.query.creator : null, by = new Map(rows.map((x) => [x.id, x])); const open = rows.filter((x) => !raw(x) && (!id || x.id === id)).map((x) => x.id), shut = rows.filter((x) => raw(x) && (!id || x.id === id)).map((x) => x.id); return { outliers: open.length ? outliers(posts(u, open), now(), (k) => by.get(k)?.followers ?? null).slice(0, 400) : [], posts: posts(u, id ? [id] : shut).slice(0, 300).map((p) => ({ ...p, points: p.points.slice(-20) })) }; }));
     r.post('/creators', slow, json, does(async (q, u) => { const b = z.object({ who: S.trim().min(2).max(300), platform: PlatformZ.nullable(), channels: z.array(Id).max(20) }).parse(q.body); await addCreator(u, b.who, b.platform, b.channels); return all(u); }));
     r.put('/creators/:id', json, does((q, u) => { const b = z.object({ channels: z.array(Id).max(20) }).parse(q.body); creatorRow(u, q.params.id); db.prepare('UPDATE intel_creators SET channels=? WHERE id=?').run(JSON.stringify(b.channels), q.params.id); version++; return all(u); }));
-    r.post('/creators/:id/read', slow, does(async (q, u) => { const c = creatorRow(u, q.params.id); if (c.via === 'import') throw new Refuse(400, 'These numbers came from a file. Import a newer one.'); if (c.ok_at && now() - c.ok_at < 5 * MIN) return all(u); await readCreator(c); return all(u); }));
+    r.post('/creators/:id/read', slow, does(async (q, u) => { const c = creatorRow(u, q.params.id); if (c.via !== 'api') throw new Refuse(400, 'These numbers came from a file. Import a newer one.'); if (c.ok_at && now() - c.ok_at < 5 * MIN) return all(u); await readCreator(c); return all(u); }));
     r.delete('/creators/:id', does((q, u) => { db.prepare('DELETE FROM intel_creators WHERE id=? AND user_id=?').run(q.params.id, u); version++; return all(u); }));
+    r.post('/seen', slow, json, does((q, u) => { const b = z.object({ platform: z.enum(BROUGHT), region: Region, kind: z.enum(['subjects', 'sounds']), text: S.min(2).max(40_000) }).parse(q.body), l = parseSeen(b.text); if (!l.length) throw new Refuse(400, 'Nothing could be read. Put one on each line.'); const r = bringTrends(u, b.platform, b.region, 'you', b.kind === 'subjects' ? { subjects: l } : { sounds: l.map((x) => ({ ...splitSound(x.title), url: x.url })) }); return { ...all(u), added: r.subjects + r.sounds }; }));
+    r.delete('/sounds/:id', does((q, u) => { db.prepare('DELETE FROM intel_sounds WHERE id=? AND user_id=?').run(q.params.id, u); return all(u); }));
     r.post('/import', slow, json, does((q, u) => { const b = z.object({ text: S.min(5).max(1_900_000), channels: z.array(Id).max(20), note: Str(200).default(''), platform: PlatformZ.nullable().default(null) }).parse(q.body); let x: ReturnType<typeof parseImport>; try { x = parseImport(b.text); } catch { throw new Refuse(400, 'That file couldn’t be read. Use CSV, or a JSON list.'); } if (!x.posts.length) throw new Refuse(400, `No usable rows. Each needs a creator, a title or link, a date, and views or likes.${x.columns.length ? ` Found: ${x.columns.join(', ')}.` : ''}`); const ok = x.posts.map((p) => ({ ...p, platform: p.platform ?? b.platform })).filter((p) => p.platform); if (!ok.length) throw new Refuse(400, 'Nothing in that file says which platform it’s from. Choose one and import again.'); const n = importPosts(u, ok, b.channels, b.note || `Imported ${todayOf(u)}`); return { ...all(u), imported: ok.length, skipped: x.skipped + x.posts.length - ok.length, creatorsAdded: n }; }));
 
     // YouTube's own lists: kept in memory for an hour, never scored
@@ -551,7 +568,7 @@ export function createIntel(d: IntelDeps) {
     channels, creators, ideas, learned: (u: string, c: Channel) => learned(u, c), breakouts, idea,
     openings: (u: string, c: Channel) => scored(u, c).filter((x) => (x.scores.relevance?.value ?? 0) >= 50 && !x.scores.relevance?.blocked && x.scores.stage !== 'declining'), steady, gaps: (u: string, c: Channel): Gap[] => findGaps(c, scored(u, c), [], now()),
     save(u: string, c: Channel, f: { id?: string; subject: string; title: string; brief: unknown; stage?: IdeaStage; refs?: { title: string; url: string }[] }) { const old = f.id ? idea(u, f.id) : null, base = old || blank(c, f.subject, { title: f.title, stage: f.stage || 'shortlisted', by: 'assistant' }), brief = mergeBrief({ ...base.brief, refs: [...(f.refs || []), ...base.brief.refs.filter((r) => !f.refs?.some((x) => x.url === r.url))].slice(0, 10) }, f.brief); return putIdea(u, { ...base, title: f.title || base.title, brief, by: 'assistant', stage: f.stage || base.stage }); },
-    bring: (u: string, list: ImportedPost[], c: string[], note: string) => importPosts(u, list, c, note), relevance, regions: REGIONS, templates: CHANNEL_TEMPLATES, formats: FORMAT, gapsIn: briefGaps,
+    bring: (u: string, list: ImportedPost[], c: string[], note: string) => importPosts(u, list, c, note), bringTrends, sounds, relevance, regions: REGIONS, templates: CHANNEL_TEMPLATES, formats: FORMAT, gapsIn: briefGaps,
   };
   return { routes, start, drain, ai, assistant, ingest, scored, channels, saveChannel, recommend, daily, performance, runAgent, agents, ideas, lookUp, tidy };
 }
