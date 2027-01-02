@@ -126,6 +126,26 @@ with sync_playwright() as pw:
     p.goto(URL + '/studio/bulk'); pick(p.get_by_role('button', name='Google Drive')); p.locator('.st-lines li').nth(1).wait_for(); check('several at once takes them too', 'Lola at ang robot' in p.locator('.st-lines textarea').nth(1).input_value()); shot('drive-bulk'); fits('several with Drive')
     p.goto(URL + '/studio/library'); p.get_by_text('Alamat ng pinya.mp4').click(); p.get_by_role('link', name='Watch it in Google Drive').wait_for(); shot('drive-item', False); p.get_by_role('button', name='Close').click(); shot('drive-library'); fits('library with Drive')
 
+    # an assistant sends videos straight in, and they wait for a tap
+    import json, subprocess, urllib.request, datetime
+    key = p.evaluate("async () => (await (await fetch('/api/tokens', {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+localStorage.getItem('margin.token')}, body: JSON.stringify({kind:'mcp', name:'Claude'})})).json()).token")
+    def tool(name, **a):
+        r = urllib.request.urlopen(urllib.request.Request(f'{URL}/mcp/{key}', json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': a}}).encode(), {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'})).read().decode()
+        return json.loads(next((l[6:] for l in r.splitlines() if l.startswith('data: ')), r))['result']['content'][0]['text']
+    film = os.environ.get('STUDIO_DIR', '/tmp/studio') + '/film.mp4'; accs = {a['platform']: a['id'] for a in J()['accounts']}; day = (datetime.date.today() + datetime.timedelta(days=3)).isoformat(); k = len(sent())
+    for i, name in enumerate(['Si Lola at ang robot', 'Alamat ng pinya', 'Torotot o videoke']):
+        t = tool('add_social_video', file_name=name + '.mp4', size_bytes=os.path.getsize(film)); mid = re.search('Media id: (\\S+)', t)[1]
+        for cmd in re.findall('^(?:curl|ffmpeg) .*$', t, re.M)[:2]: out = subprocess.run(re.sub('\\bFILE\\b', film, cmd), shell=True, capture_output=True, text=True, cwd='/tmp').stdout
+        check(f'{name}: the commands work as written', '"ready":true' in out)
+        t = tool('draft_social_post', text=f'{name} 😂', hashtags='#PinoyAnimation', title=name, account_ids=[accs['youtube'], accs['bluesky']], media_ids=[mid], suggested_date=day, suggested_time=f'{18 + i}:00', youtube_privacy='private', **({} if i == 2 else {'made_for_kids': False}))
+    check('the assistant hears what is missing', 'made for kids' in t)
+    p.goto(URL + '/studio'); p.get_by_text('3 posts waiting for your OK').wait_for(); p.wait_for_timeout(400); shot('ask', False); p.get_by_role('link', name='Review').or_(p.locator('.st-banner')).first.click(); p.get_by_role('heading', name='Waiting for your OK').wait_for(); p.wait_for_timeout(600); shot('approve'); shot('approve-top', False); fits('approval')
+    card = lambda n: p.get_by_role('listitem', name=n); check('one that isn’t complete can’t be approved', card('Torotot o videoke').get_by_role('button', name='Approve').is_disabled())
+    card('Si Lola at ang robot').get_by_role('button', name=re.compile('on Bluesky')).click(); check('each account can be looked at', card('Si Lola at ang robot').get_by_text('Bluesky · Post').is_visible())
+    card('Si Lola at ang robot').get_by_role('button', name='Approve').click(); card('Si Lola at ang robot').wait_for(state='detached'); p.get_by_role('button', name='Approve the one that’s ready').click(); card('Alamat ng pinya').wait_for(state='detached')
+    st = {x['title']: x['status'] for x in J()['posts'] if x['by'] == 'assistant'}; check('approved ones are scheduled, the other still waits', st == {'Si Lola at ang robot': 'scheduled', 'Alamat ng pinya': 'scheduled', 'Torotot o videoke': 'draft'}); check('and nothing was sent yet', len(sent()) == k)
+    card('Torotot o videoke').get_by_role('button', name='Turn down').click(); p.get_by_text('Nothing is waiting').wait_for(); shot('approve-none', False)
+
     # results
     p.evaluate("fetch('/api/test/stats',{method:'POST'})"); p.wait_for_timeout(1500); p.get_by_role('link', name='Insights').click(); p.locator('.st-tiles').wait_for(); p.locator('.st-line').hover(position={'x': 60, 'y': 40}); p.wait_for_timeout(300); shot('insights'); fits('insights'); check('times come from real posts', p.get_by_text(re.compile('from \\d+ posts')).is_visible())
     with p.expect_download() as dl: p.get_by_role('button', name='Export CSV').click()

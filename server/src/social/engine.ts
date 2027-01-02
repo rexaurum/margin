@@ -69,7 +69,7 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
     if (when.kind !== 'draft') { const bad = blocking(problems(uid, tidied)); if (bad.length) throw new Refuse(400, bad.map((p) => p.text).join(' ')); }
     const stamp = old && iso() <= old.updated_at ? iso(Date.parse(old.updated_at) + 1) : iso();
     db.prepare(`INSERT INTO social_posts (id,user_id,data,status,scheduled_at,tz,by_whom,created_at,updated_at) VALUES (@id,@uid,@data,@status,@at,@tz,@by,@stamp,@stamp)
-      ON CONFLICT(id) DO UPDATE SET data=excluded.data, status=excluded.status, scheduled_at=excluded.scheduled_at, tz=excluded.tz, edited=1, updated_at=excluded.updated_at`)
+      ON CONFLICT(id) DO UPDATE SET data=excluded.data, status=excluded.status, scheduled_at=excluded.scheduled_at, tz=excluded.tz, edited=1, updated_at=excluded.updated_at, by_whom=CASE WHEN excluded.status='draft' THEN excluded.by_whom ELSE by_whom END`)
       .run({ id, uid, data: JSON.stringify(tidied), status: when.kind === 'draft' ? 'draft' : 'scheduled', at, tz, by, stamp });
     return view(post(uid, id)!);
   }
@@ -77,6 +77,23 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
     db.transaction(() => items.forEach((x, i) => { try { save(uid, x.id, x.content, x.at && !x.draft ? { kind: 'at', at: x.at } : { kind: 'draft', at: x.at }, tz, null); } catch (e) { throw e instanceof Refuse ? new Refuse(e.status, `Post ${i + 1}: ${e.message}`) : e; } }))();
     return items.length;
   }
+  /** what an assistant prepared, as the person saw it, goes ahead at its planned time. Anything that changed since has to be looked at again. */
+  function approve(uid: string, items: { id: string; updatedAt: string }[]): { approved: string[]; held: { id: string; error: string }[] } {
+    const approved: string[] = [], held: { id: string; error: string }[] = [];
+    for (const x of items) {
+      try {
+        const r = post(uid, x.id);
+        if (!r || r.status !== 'draft') throw new Refuse(409, 'This post isn’t waiting any more.');
+        if (!r.scheduled_at) throw new Refuse(400, 'Choose a day and time first.');
+        save(uid, r.id, content(r), { kind: 'at', at: iso(r.scheduled_at) }, r.tz, x.updatedAt);
+        d.log(uid, 'info', `You approved “${socialName(content(r))}”.`, { postId: r.id });
+        approved.push(r.id);
+      } catch (e) { if (!(e instanceof Refuse)) throw e; held.push({ id: x.id, error: e.message }); }
+    }
+    return { approved, held };
+  }
+  /** posts an assistant prepared for a certain time. They stay drafts, which never go out, until someone approves them. */
+  const asking = (uid: string) => (db.prepare(`SELECT * FROM social_posts WHERE user_id=? AND status='draft' AND by_whom='assistant' AND scheduled_at>? ORDER BY scheduled_at`).all(uid, now()) as PostRow[]).map((r) => view(r, []));
   /** a new time, nothing else */
   function move(uid: string, id: string, at: string, seen: string | null): SocialPost {
     const r = post(uid, id);
@@ -309,6 +326,6 @@ export function createEngine(d: { db: DB; accounts: Accounts; media: Media; apis
     return late;
   }
   const nudge = (platform: Platform, match?: string) => db.prepare(`UPDATE social_deliveries SET next_at=? WHERE status='waiting' AND platform=? AND (? IS NULL OR instr(state, ?))`).run(now(), platform, match ?? null, match ?? '').changes;
-  return { list, save, saveMany, move, shift, remove, duplicate, retry, confirmThere, stop, series, saveSeries, removeSeries, makeSeries, fire, tick, pump, nudge, problems, view, post, content };
+  return { list, save, saveMany, approve, asking, move, shift, remove, duplicate, retry, confirmThere, stop, series, saveSeries, removeSeries, makeSeries, fire, tick, pump, nudge, problems, view, post, content };
 }
 export type Engine = ReturnType<typeof createEngine>;

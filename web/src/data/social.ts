@@ -35,6 +35,8 @@ export const studio = {
   now: () => state.data,
   save: async (id: string, content: SocialContent, when: SaveWhen, tz: string, updatedAt: string | null): Promise<SocialPost> => keep(await send(`/posts/${id}`, 'PUT', { content, when, tz, updatedAt })).post,
   bulk: (items: { id: string; content: SocialContent; at: string | null; draft?: boolean }[], tz: string) => change('/posts/bulk', 'POST', { items, tz }),
+  /** what an assistant prepared goes ahead, exactly as it was shown */
+  approve: async (ps: SocialPost[]): Promise<{ approved: string[]; held: { id: string; error: string }[] }> => { const { approved, held, ...d } = await send('/posts/approve', 'POST', { items: ps.map((p) => ({ id: p.id, updatedAt: p.updatedAt })) }); keep(d as StudioData); return { approved, held }; },
   shift: (ids: string[], days: number) => change('/posts/shift', 'POST', { ids, days }),
   move: (p: SocialPost, when: number) => change(`/posts/${at(p.id)}/time`, 'PUT', { at: new Date(when).toISOString(), updatedAt: p.updatedAt }),
   duplicate: async (id: string): Promise<SocialPost> => keep(await send(`/posts/${at(id)}/duplicate`, 'POST')).post,

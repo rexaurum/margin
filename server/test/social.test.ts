@@ -268,7 +268,7 @@ describe('privacy', () => {
     expect((await request(app).get('/api/social').set({ Authorization: `Bearer ${key}` })).status).toBe(401);
     const u = db.prepare('SELECT id, email, tz, locale FROM users').get() as any, server = buildMcpServer(db, u, 'https://margin.test', social), client = new Client({ name: 't', version: '1' }), [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);
-    const names = (await client.listTools()).tools.map((t) => t.name); expect(names).toEqual(expect.arrayContaining(['social_overview', 'social_insights', 'draft_social_post'])); expect(names.some((n) => /publish|schedule|send/.test(n))).toBe(false);
+    const names = (await client.listTools()).tools.map((t) => t.name); expect(names).toEqual(expect.arrayContaining(['social_overview', 'social_insights', 'add_social_video', 'draft_social_post'])); expect(names.some((n) => /publish|schedule|send/.test(n))).toBe(false);
     const say = async (name: string, args: object) => ((await client.callTool({ name, arguments: args as any })).content as any)[0].text as string;
     expect(await say('social_overview', {})).toContain(acc);
     expect(await say('draft_social_post', { text: 'From Claude', account_ids: [acc], suggested_date: '2099-01-01' })).toMatch(/Saved a draft|within the next year/);

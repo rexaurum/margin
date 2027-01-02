@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { Router, json as jsonBody, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { emptySocial, instantToLocal, isPlatform, itemsCsv, PLATFORMS, platformName, type Platform, type SocialContent, type SocialEvent, type SocialTemplate } from '@margin/shared';
+import { emptySocial, formatDay, formatTime, instantToLocal, isPlatform, itemsCsv, PLATFORMS, platformName, socialName, todayIn, type Platform, type SocialContent, type SocialEvent, type SocialTemplate } from '@margin/shared';
 import type { DB } from '../db';
 import { rateLimit, requireAuth, type AuthedRequest } from '../auth';
 import { appHome, createAccounts } from './accounts';
@@ -66,7 +66,29 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     slowAt = now();
     engine.makeSeries(); media.sweep();
     db.prepare('DELETE FROM social_events WHERE id <= (SELECT MAX(id) FROM social_events) - 5000 OR at < ?').run(new Date(now() - 120 * 86400_000).toISOString());
-    await accounts.upkeep(); await drive.upkeep(); await lookAhead();
+    remind(); await accounts.upkeep(); await drive.upkeep(); await lookAhead();
+  }
+  // --- posts waiting for a person's OK ---
+  const asked = new Map<string, number>(), clock = (t: string, tz: string) => { const l = instantToLocal(Date.parse(t), tz); return `${formatDay(l.date, todayIn(tz, now()))}, ${formatTime(l.time)}`; };
+  /** one message for a batch: it waits until the assistant has stopped adding for a moment */
+  function ask() {
+    for (const [u, t] of asked) {
+      if (now() - t < 15_000) continue;
+      asked.delete(u);
+      const ps = engine.asking(u), p = ps[0];
+      if (!p || !prefs(u).onFailed) continue;
+      const many = ps.length > 1, n = new Set(p.accounts).size;
+      send(u, { title: many ? `${ps.length} posts are waiting for your OK` : `OK to post ${clock(p.scheduledAt!, p.tz)}?`, body: many ? ps.slice(0, 4).map((x) => socialName(x)).join(' · ').slice(0, 200) : `${socialName(p)} · ${n} account${n === 1 ? '' : 's'}`, tag: 'social:approve', url: '/studio/approve' });
+    }
+  }
+  /** once, a few hours before the time it was planned for */
+  function remind() {
+    for (const { user_id: u } of db.prepare(`SELECT DISTINCT user_id FROM social_posts WHERE status='draft' AND by_whom='assistant' AND scheduled_at BETWEEN ? AND ?`).all(now(), now() + 3 * 3600_000) as { user_id: string }[]) {
+      const left = engine.asking(u).filter((p) => now() - Date.parse(p.updatedAt) > 3600_000 && !looked.has(`ok:${p.id}`)), within = (h: number) => left.filter((p) => Date.parse(p.scheduledAt!) - now() <= h * 3600_000), ps = within(12); // the rest of the day's with it, not one message each
+      if (!within(3).length || !prefs(u).onFailed) continue;
+      ps.forEach((p) => looked.set(`ok:${p.id}`, now()));
+      send(u, { title: ps.length === 1 ? 'A post still needs your OK' : `${ps.length} posts still need your OK`, body: `${socialName(ps[0])} is planned for ${clock(ps[0].scheduledAt!, ps[0].tz)}. It won’t go out unless you approve it.`, tag: 'social:approve', url: '/studio/approve' });
+    }
   }
   const looked = new Map<string, number>();
   /** a video that left Drive, or changed there, is better found out the day before than at posting time */
@@ -83,11 +105,11 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     }
   }
   /** everything due, to the end (tests) */
-  async function tick(): Promise<void> { await slow(); await engine.tick(); media.giveBack(); }
+  async function tick(): Promise<void> { ask(); await slow(); await engine.tick(); media.giveBack(); }
   const failed = (e: unknown) => console.error('[margin] Social Studio check failed', (e as Error).message);
   const kick = () => { setImmediate(() => { try { engine.pump(); media.giveBack(); } catch (e) { failed(e); } }); };
   function start(everyMs = 10_000) {
-    const round = () => { kick(); slow().catch(failed); };
+    const round = () => { kick(); try { ask(); } catch (e) { failed(e); } slow().catch(failed); };
     round();
     return [setInterval(round, everyMs), setInterval(() => stats.tick().catch(failed), 60_000), intel.start()];
   }
@@ -145,6 +167,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     res.setHeader('Content-Type', f.mime); res.setHeader('Cache-Control', 'private, max-age=43200'); res.setHeader('Content-Security-Policy', `default-src 'none'; sandbox`); res.setHeader('X-Robots-Tag', 'noindex');
     res.sendFile(f.path, { headers: { 'Content-Type': f.mime }, dotfiles: 'allow' }, (e) => { if (e && !res.headersSent) res.sendStatus(404); });
   });
+  router.use('/in', rateLimit(240, 60 * 60_000), media.door);
   router.use('/hooks', hookRouter({ db, accounts, engine, vault, now, kick }));
 
   // --- signed in from here: a person, never an assistant's key -----------------------
@@ -196,6 +219,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     return { ...all(u), post };
   }));
   router.post('/posts/bulk', json, does((req, u) => { const b = z.object({ tz: Tz, items: z.array(z.object({ id: Key, content: Content, at: At.nullable(), draft: z.boolean().optional() })).min(1).max(100) }).parse(req.body); engine.saveMany(u, b.items, b.tz); return all(u); }));
+  router.post('/posts/approve', json, does((req, u) => { const r = engine.approve(u, z.object({ items: z.array(z.object({ id, updatedAt: S.max(40) })).min(1).max(100) }).parse(req.body).items); return { ...all(u), ...r }; }));
   router.post('/posts/shift', json, does((req, u) => { const b = z.object({ ids: z.array(id).min(1).max(200), days: z.number().int().min(-60).max(60) }).parse(req.body); engine.shift(u, b.ids, b.days); return all(u); }));
   router.put('/posts/:id/time', json, does((req, u) => { const b = z.object({ at: At, updatedAt: S.max(40) }).parse(req.body); const post = engine.move(u, req.params.id, b.at, b.updatedAt); return { ...all(u), post }; }));
   router.post('/posts/:id/duplicate', does((req, u) => { const post = engine.duplicate(u, req.params.id); return { ...all(u), post }; }));
@@ -230,7 +254,10 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
   const assistant = {
     overview: (u: string) => ({ accounts: accounts.list(u), posts: engine.list(u, 20), brands: all(u).brands as { id: string; name: string; tags: string }[] }),
     insights: (u: string) => ({ ...stats.data(u, 120), accounts: accounts.list(u) }),
-    draft(u: string, f: Partial<SocialContent>, at: string | null, tz: string) { return engine.save(u, crypto.randomUUID(), { ...emptySocial(), ...f, tags: f.tags ?? '' }, { kind: 'draft', at }, tz, null, 'assistant'); },
+    draft(u: string, f: Partial<SocialContent>, at: string | null, tz: string) { const p = engine.save(u, crypto.randomUUID(), { ...emptySocial(), ...f, tags: f.tags ?? '' }, { kind: 'draft', at }, tz, null, 'assistant'); if (at) asked.set(u, now()); return p; },
+    /** room for one video, and the address to send it to */
+    invite: media.invite,
+    media: (u: string, ids: string[]) => media.pick(u, ids),
     problems: engine.problems,
   };
   return { router, tick, start, accounts, media, engine, stats, intel, assistant };

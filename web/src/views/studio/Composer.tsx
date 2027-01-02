@@ -137,7 +137,7 @@ function Composer({ post, d }: { post?: SocialPost; d: StudioData }) {
         <Menu label="Post options"><button onClick={() => setNaming('')}>Save as a template</button>{post && <button onClick={() => studio.duplicate(id).then((p) => { toast('Copied to a new draft'); nav(`/studio/${p.id}`); }, say)}>Duplicate</button>}{post && !dirty && <button onClick={() => nav(`/studio/repeat/new?from=${id}`)}>Make it repeat</button>}{post && dirty && <button onClick={latest}>Discard changes</button>}{(post || dirty) && <button className="danger" onClick={remove}>{post ? 'Delete' : 'Discard'}</button>}</Menu></header>
       {stale && dirty && <div className="notice row" role="alert"><span>This post was changed somewhere else since you started editing.</span> <button className="btn" onClick={latest}>Use the latest</button> <button className="btn" onClick={() => { seen.current = post!.updatedAt; setFault(''); setForm({ ...form }); }}>Keep mine</button></div>}
       {post?.status === 'missed' && <div className="notice" role="alert">The server was off at {post.scheduledAt && when(post.scheduledAt)}, so this didn’t go out. Choose a new time, or post it now.</div>}
-      {post?.by === 'assistant' && <div className="notice info">Your assistant drafted this. Nothing goes out until you schedule or post it.</div>}
+      {post?.by === 'assistant' && <div className="notice info">Your assistant prepared this. Nothing goes out until you approve it: tap Schedule to keep the time below.</div>}
       {c.source && <p className="small muted">From your {c.source.kind} <Link to={c.source.kind === 'note' ? `/notes/${c.source.id}` : `/?task=${c.source.id}`}>{c.source.title || 'Untitled'}</Link></p>}
       <div className="st-cols">
         <div className="pub-form">

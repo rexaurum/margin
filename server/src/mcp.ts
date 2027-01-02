@@ -488,7 +488,7 @@ export function mcpHandler(db: DB, publicUrl: () => string, social?: Social) {
       res.status(405).setHeader('Allow', 'POST').json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null });
       return;
     }
-    const server = buildMcpServer(db, found.user, publicUrl(), social);
+    const server = buildMcpServer(db, found.user, publicUrl() || `${req.protocol}://${req.get('host')}`, social);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       transport.close();

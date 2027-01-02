@@ -66,6 +66,7 @@ Branch `social-studio`. Status words: **done** is built and tested; **needs you*
 | Background sending, retries, daily limits, duplicate protection, missed posts | done |
 | Receipts, history, push messages | done |
 | Insights: totals, comparisons, followers, best posts, times, hashtags, CSV, print | done; fills in after connecting |
+| Videos sent in by an assistant, waiting for one-tap approval | done; tried with pretend platforms |
 | Writing help: captions, per-account versions, hashtags, titles, plans | done through a connected assistant, or your own Anthropic key |
 | Webhooks (Meta, TikTok), activity log | done, optional |
 

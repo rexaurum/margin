@@ -5,12 +5,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Router, json as jsonBody, type Request } from 'express';
+import { Router, json as jsonBody, type Request, type Response } from 'express';
 import type { SocialMedia } from '@margin/shared';
 import type { DB } from '../db';
 import type { AuthedRequest } from '../auth';
 import type { DriveFile, DriveSource } from './drive';
 import { SocialError } from './http';
+import { probe } from './mp4';
 import type { Vault } from './vault';
 
 const MB = 1024 * 1024, DAY = 86400_000;
@@ -117,35 +118,37 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
   const router = Router(), json = jsonBody({ limit: '20kb' }), uid = (r: Request) => (r as AuthedRequest).user.id;
   const num = (v: unknown, max: number) => (typeof v === 'number' && v > 0 && v < max ? v : null);
   router.get('/', (req, res) => res.json({ media: list(uid(req)), space: space() }));
-  router.post('/', json, (req, res) => {
-    const { name, mime, size: bytes, width, height, duration } = req.body || {};
+  /** room for a file that is about to arrive. A string says why not. */
+  function expect(u: string, f: { name?: unknown; mime: string; size: unknown; width?: unknown; height?: unknown; duration?: unknown }): Row | { status: number; error: string } {
+    const { name, mime, size: bytes, width, height, duration } = f;
     const type = TYPES[mime];
-    if (!type) return res.status(400).json({ error: 'Use a JPG or PNG picture, or an MP4 or MOV video.' });
-    if (!Number.isInteger(bytes) || bytes < 1) return res.status(400).json({ error: 'That file is empty.' });
+    if (!type) return { status: 400, error: 'Use a JPG or PNG picture, or an MP4 or MOV video.' };
+    if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 1) return { status: 400, error: 'That file is empty.' };
     const s = space();
-    if (bytes > s.left) return res.status(413).json({ error: `There isn’t room for this file: ${Math.floor(s.left / MB)} MB left in your library. Delete something, or make the file smaller.` });
+    if (bytes > s.left) return { status: 413, error: `There isn’t room for this file: ${Math.floor(s.left / MB)} MB left in your library. Delete something, or make the file smaller.` };
     const id = crypto.randomUUID();
-    db.prepare('INSERT INTO social_media (id,user_id,name,kind,mime,size,width,height,duration,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)').run(id, uid(req), String(name || 'Untitled').slice(0, 160), type.kind, mime, bytes, num(width, 30_000), num(height, 30_000), type.kind === 'video' ? num(duration, 100_000) : null, new Date(o.now()).toISOString());
-    res.status(201).json(view(get(uid(req), id)!));
-  });
+    db.prepare('INSERT INTO social_media (id,user_id,name,kind,mime,size,width,height,duration,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)').run(id, u, String(name || 'Untitled').slice(0, 160), type.kind, mime, bytes, num(width, 30_000), num(height, 30_000), type.kind === 'video' ? num(duration, 100_000) : null, new Date(o.now()).toISOString());
+    return get(u, id)!;
+  }
+  router.post('/', json, (req, res) => { const r = expect(uid(req), req.body || {}); if ('error' in r) return res.status(r.status).json({ error: r.error }); res.status(201).json(view(r)); });
   const busy = new Set<string>();
   /** the next piece; `at` is how much the device believes has arrived */
-  router.put('/:id/data', (req, res) => {
-    const r = get(uid(req), req.params.id);
+  router.put('/:id/data', (req, res) => receive(get(uid(req), req.params.id), req, res, view));
+  function receive(r: Row | undefined, req: Request, res: Response, show: (r: Row) => object) {
     if (!r || r.gone || r.source) return res.status(404).json({ error: 'Start this upload again.' });
     const have = size(file(r.id));
-    if (r.ready || Number(req.query.at) !== have || busy.has(r.id)) { req.resume(); return res.status(409).json({ got: have, ready: !!r.ready, error: 'Carry on from here.' }); }
+    if (r.ready || Number(req.query.at || 0) !== have || busy.has(r.id)) { req.resume(); return res.status(409).json({ got: have, ready: !!r.ready, error: 'Carry on from here.' }); }
     busy.add(r.id);
     const out = fs.createWriteStream(file(r.id), { flags: 'a' });
     let n = have, over = false, ended = false;
     const finish = (status: number, body: object) => { if (ended) return; ended = true; busy.delete(r.id); if (!res.headersSent && !res.destroyed) res.status(status).json(body); };
-    req.on('data', (c: Buffer) => { n += c.length; if (n > r.size) { over = true; req.unpipe(out); out.end(); req.resume(); } });
+    req.on('data', (c: Buffer) => { n += c.length; if (n > r.size) { if (over) return; over = true; req.unpipe(out); setImmediate(() => out.end()); req.resume(); } }); // ended a moment later: this piece is still being written
     req.on('aborted', () => out.end());
     out.on('error', () => finish(507, { error: 'The server couldn’t store this. Its disk may be full.' }));
     // these run outside the request, where an error would take the whole server down
     out.on('close', () => { try { closed(); } catch (e) { console.error('[margin] social upload failed', (e as Error).message); finish(500, { error: 'The server couldn’t store this. Try again.' }); } });
     const closed = () => {
-      if (!get(uid(req), r.id)) { erase(r.id, true); return finish(404, { error: 'Start this upload again.' }); } // cancelled meanwhile
+      if (!get(r.user_id, r.id)) { erase(r.id, true); return finish(404, { error: 'Start this upload again.' }); } // cancelled meanwhile
       const got = size(file(r.id));
       if (over || got > r.size) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); return finish(400, { error: 'The file changed while it was uploading. Start again.' }); }
       if (got === r.size) {
@@ -153,14 +156,15 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
         try { fs.readSync(fd, head, 0, 16, 0); } finally { fs.closeSync(fd); }
         const real = sniff(head);
         if (!real || TYPES[real].kind !== r.kind) { erase(r.id, true); db.prepare('DELETE FROM social_media WHERE id=?').run(r.id); return finish(400, { error: 'This file isn’t a JPG, PNG, MP4 or MOV inside.' }); }
-        db.prepare('UPDATE social_media SET ready=1, mime=? WHERE id=?').run(real, r.id);
+        const v = r.kind === 'video' ? probe(file(r.id)) : null;
+        db.prepare('UPDATE social_media SET ready=1, mime=?, width=COALESCE(width, ?), height=COALESCE(height, ?), duration=COALESCE(duration, ?) WHERE id=?').run(real, v?.width ?? null, v?.height ?? null, v?.duration ?? null, r.id);
       }
-      finish(200, view(get(uid(req), r.id)!));
+      finish(200, show(get(r.user_id, r.id)!));
     };
     req.pipe(out);
-  });
-  router.put('/:id/variant/:v', (req, res) => {
-    const r = get(uid(req), req.params.id), v = req.params.v as Variant;
+  }
+  router.put('/:id/variant/:v', (req, res) => small(get(uid(req), req.params.id), req.params.v as Variant, req, res, view));
+  function small(r: Row | undefined, v: Variant, req: Request, res: Response, show: (r: Row) => object) {
     if (!r || !(VARIANTS as readonly string[]).includes(v)) return res.status(404).json({ error: 'Not found' });
     const parts: Buffer[] = []; let n = 0;
     req.on('data', (c: Buffer) => { n += c.length; if (n <= MB) parts.push(c); });
@@ -168,13 +172,13 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
       const b = Buffer.concat(parts);
       if (n > MB || sniff(b) !== 'image/jpeg') return res.status(400).json({ error: 'That preview couldn’t be used.' });
       try {
-        const now = get(uid(req), r.id);
+        const now = get(r.user_id, r.id);
         if (!now) return res.status(404).json({ error: 'Not found' });
         fs.mkdirSync(o.dir, { recursive: true }); fs.writeFileSync(file(r.id, v), b);
-        res.json(view(now));
+        res.json(show(now));
       } catch (e) { console.error('[margin] social preview failed', (e as Error).message); res.status(507).json({ error: 'The server couldn’t store this.' }); }
     });
-  });
+  }
   router.patch('/:id', json, (req, res) => {
     const r = get(uid(req), req.params.id);
     if (!r) return res.status(404).json({ error: 'Not found' });
@@ -191,6 +195,32 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
     res.json({ ok: true });
   });
 
+  // --- from an assistant ------------------------------------------------------------
+  // Claude can make a video but has no session here. It asks for room for one file and
+  // gets an address that takes that file, once, for an hour. It can't read or change
+  // anything else, and a file in the library goes nowhere until a person approves a post.
+  const LET_IN = 3600_000, pass = (id: string, until: string) => o.vault.sign(`upload:${id}:${until}`);
+  function invite(u: string, f: { name: string; mime: string; size: number }): { id: string; path: string } | { status: number; error: string } {
+    const r = expect(u, f);
+    if ('error' in r) return r;
+    const until = (o.now() + LET_IN).toString(36);
+    return { id: r.id, path: `/api/social/in/${r.id}.${until}.${pass(r.id, until)}` };
+  }
+  const invited = (token: string): Row | undefined => {
+    const [id, until, sig] = token.split('.'), want = Buffer.from(pass(id, until)), got = Buffer.from(sig || '');
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got) || parseInt(until, 36) < o.now()) return undefined;
+    return db.prepare('SELECT * FROM social_media WHERE id=? AND gone=0').get(id) as Row | undefined;
+  };
+  const report = (r: Row) => {
+    const v = r.ready && r.kind === 'video' ? probe(file(r.id)) : null, odd = [v && v.video && !/^avc[13]$/.test(v.video) ? 'The picture isn’t H.264, which some platforms refuse.' : '', v && v.audio && v.audio !== 'mp4a' ? 'The sound isn’t AAC, which some platforms refuse.' : '', v && !v.video ? 'No picture was found in this file.' : '', v?.cut ? 'The file looks cut off. Check that it plays to the end.' : ''].filter(Boolean);
+    return { media_id: r.id, ready: !!r.ready, got: r.ready ? r.size : size(file(r.id)), of: r.size, ...(r.ready ? { width: r.width, height: r.height, seconds: r.duration } : {}), ...(odd.length ? { note: odd.join(' ') } : {}) };
+  };
+  const door = Router(), shut = (res: Response) => res.status(410).json({ error: 'This address has expired. Ask for a new one.' });
+  door.get('/:token', (req, res) => { const r = invited(req.params.token); if (!r) return shut(res); res.json(report(r)); });
+  door.put('/:token', (req, res) => { const r = invited(req.params.token); if (!r) { req.resume(); return shut(res); } receive(r, req, res, report); });
+  /** a still for lists. Only the first one counts. */
+  door.put('/:token/still', (req, res) => { const r = invited(req.params.token); if (!r) { req.resume(); return shut(res); } if (size(file(r.id, 'poster'))) { req.resume(); return res.json(report(r)); } small(r, 'poster', req, res, report); });
+
   /** the signed address: no session, one file */
   const serve = (token: string): { path: string; mime: string } | null => {
     const [id, v, until, sig] = token.split('.'), body = `${id}.${v}.${until}`, want = Buffer.from(o.vault.sign(body)), got = Buffer.from(sig || '');
@@ -199,6 +229,6 @@ export function createMedia(db: DB, o: { dir: string; vault: Vault; publicUrl?: 
     if (!r || !size(file(id, variant)) || (!variant && !r.ready)) return null;
     return { path: path.resolve(file(id, variant)), mime: variant ? 'image/jpeg' : r.mime };
   };
-  return { router, list, view, get, pick, publicAddress, serve, sweep, space, inUse, addDrive, bring, giveBack, drives, needs };
+  return { router, door, invite, list, view, get, pick, publicAddress, serve, sweep, space, inUse, addDrive, bring, giveBack, drives, needs };
 }
 export type Media = ReturnType<typeof createMedia>;
