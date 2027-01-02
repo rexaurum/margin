@@ -16,9 +16,11 @@ import { createMedia } from './media';
 import { APIS, type PlatformApi } from './platforms';
 import { createStats } from './stats';
 import { createVault } from './vault';
+import { createIntel } from '../intel';
+import { createRead, type Read } from '../intel/read';
 
 export type Notify = (userId: string, n: { title: string; body: string; tag: string; url: string }) => Promise<unknown>;
-export interface SocialOptions { dataDir?: string; publicUrl?: string; notify?: Notify; now?: () => number; fetch?: Fetch; apis?: Partial<Record<Platform, PlatformApi>>; mediaMb?: number; freeBytes?: () => number }
+export interface SocialOptions { dataDir?: string; publicUrl?: string; notify?: Notify; now?: () => number; fetch?: Fetch; apis?: Partial<Record<Platform, PlatformApi>>; mediaMb?: number; freeBytes?: () => number; /** reads Content Intelligence's public feeds */ read?: Read }
 export interface SocialPrefs { onPosted: boolean; onFailed: boolean; xStats: boolean }
 
 const S = z.string(), id = S.max(100), Format = z.enum(['post', 'reel', 'story']);
@@ -52,6 +54,8 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
   const stats = createStats({ db, accounts, apis, now, log, wantsX: (uid) => prefs(uid).xStats });
   const isOwner = (uid: string) => (db.prepare('SELECT id FROM users ORDER BY created_at, rowid LIMIT 1').get() as { id: string } | undefined)?.id === uid;
 
+  const intel = createIntel({ db, accounts, vault, http, stats, engine, now, log, notify: send, read: o.read || createRead(o.publicUrl), isOwner });
+
   // --- background work ----------------------------------------------------------
   let slowAt = 0;
   /** hourly chores, kept away from sending so a slow platform can't hold up a post */
@@ -69,7 +73,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
   function start(everyMs = 10_000) {
     const round = () => { kick(); slow().catch(failed); };
     round();
-    return [setInterval(round, everyMs), setInterval(() => stats.tick().catch(failed), 60_000)];
+    return [setInterval(round, everyMs), setInterval(() => stats.tick().catch(failed), 60_000), intel.start()];
   }
 
   // --- helpers --------------------------------------------------------------------
@@ -132,6 +136,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
   router.use('/media', media.router);
   router.use(rateLimit(600, 5 * 60_000));
   router.get('/', does((_r, u) => all(u)));
+  router.use('/intel', intel.routes(does, json));
 
   const ownerOnly = (u: string) => { if (!isOwner(u)) throw new Refuse(403, 'Only the owner of this Margin server can change this.'); };
   router.get('/apps', does((req, u) => { ownerOnly(u); return { apps: PLATFORMS.filter((p) => !apis[p].password).map((p) => { const a = accounts.app(p); return { platform: p, id: a?.id || '', set: !!a, options: a?.options || {}, redirect: back(req)(p), hook: ['facebook', 'instagram', 'threads', 'tiktok'].includes(p) ? `${base(req)}/api/social/hooks/${p}` : null, word: ['facebook', 'instagram', 'threads'].includes(p) ? hookWord(vault, p) : null }; }), ai: { set: !!accounts.app('ai' as Platform), model: accounts.app('ai' as Platform)?.id || AI_MODELS[0], models: AI_MODELS } }; }));
@@ -200,7 +205,7 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     const b = z.object({ task: z.enum(['captions', 'platforms', 'hashtags', 'video', 'plan']), content: Content, hint: S.max(2000) }).parse(req.body), key = accounts.app('ai' as Platform), tz = (req as AuthedRequest).user.tz;
     if (!key) throw new Refuse(409, 'Writing help isn’t set up.');
     const today = instantToLocal(now(), tz).date, taken = engine.list(u, 0).filter((p) => p.status === 'scheduled' && p.scheduledAt).map((p) => instantToLocal(Date.parse(p.scheduledAt!), tz).date);
-    return askAi(http, key, { ...b, accounts: accounts.list(u).filter((a) => b.content.accounts.includes(a.id)), items: stats.data(u, 120).items, mediaNames: media.pick(u, b.content.media).map((m) => m.name), today, tz, taken: [...new Set(taken)] });
+    return askAi(http, key, { ...b, accounts: accounts.list(u).filter((a) => b.content.accounts.includes(a.id)), items: stats.data(u, 120).items, mediaNames: media.pick(u, b.content.media).map((m) => m.name), today, tz, taken: [...new Set(taken)], used: intel.ai.counted(u, key.id) });
   }));
 
   /** what a connected assistant may do: read, and leave drafts for a person to approve */
@@ -210,6 +215,6 @@ export function createSocial(db: DB, o: SocialOptions = {}) {
     draft(u: string, f: Partial<SocialContent>, at: string | null, tz: string) { return engine.save(u, crypto.randomUUID(), { ...emptySocial(), ...f, tags: f.tags ?? '' }, { kind: 'draft', at }, tz, null, 'assistant'); },
     problems: engine.problems,
   };
-  return { router, tick, start, accounts, media, engine, stats, assistant };
+  return { router, tick, start, accounts, media, engine, stats, intel, assistant };
 }
 export type Social = ReturnType<typeof createSocial>;

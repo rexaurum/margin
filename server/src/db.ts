@@ -71,6 +71,36 @@ const MIGRATIONS: string[] = [
    CREATE TABLE social_events (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, at TEXT NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, post_id TEXT, account_id TEXT);
    CREATE INDEX social_events_user ON social_events(user_id, id);
    CREATE TABLE social_prefs (user_id TEXT PRIMARY KEY REFERENCES users(id), data TEXT NOT NULL);`,
+  // Content Intelligence. All of it can be read again or thrown away except channels, ideas, agents and reports.
+  `CREATE TABLE intel_channels (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+   CREATE TABLE intel_sources (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL, name TEXT NOT NULL, region TEXT NOT NULL, url TEXT NOT NULL, minutes INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, own INTEGER NOT NULL DEFAULT 0,
+     next_at INTEGER NOT NULL DEFAULT 0, ok_at INTEGER, fails INTEGER NOT NULL DEFAULT 0, error TEXT, found INTEGER, UNIQUE (user_id, url));
+   CREATE INDEX intel_sources_due ON intel_sources(active, next_at);
+   CREATE TABLE intel_topics (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), key TEXT NOT NULL, region TEXT NOT NULL, title TEXT NOT NULL, data TEXT NOT NULL,
+     first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, returned INTEGER NOT NULL DEFAULT 0, UNIQUE (user_id, region, key));
+   CREATE INDEX intel_topics_last ON intel_topics(user_id, last_at);
+   CREATE TABLE intel_points (topic_id TEXT NOT NULL REFERENCES intel_topics(id) ON DELETE CASCADE, source TEXT NOT NULL, at INTEGER NOT NULL, value REAL NOT NULL, PRIMARY KEY (topic_id, source, at)) WITHOUT ROWID;
+   CREATE TABLE intel_headlines (source_id TEXT NOT NULL REFERENCES intel_sources(id) ON DELETE CASCADE, user_id TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (source_id, url));
+   CREATE INDEX intel_headlines_at ON intel_headlines(user_id, at);
+   CREATE TABLE intel_creators (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), platform TEXT NOT NULL, remote_id TEXT NOT NULL, name TEXT NOT NULL, handle TEXT NOT NULL, photo TEXT, url TEXT, followers INTEGER, via TEXT NOT NULL,
+     channels TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', next_at INTEGER NOT NULL DEFAULT 0, ok_at INTEGER, fails INTEGER NOT NULL DEFAULT 0, error TEXT, created_at TEXT NOT NULL, UNIQUE (user_id, platform, remote_id));
+   CREATE TABLE intel_creator_days (creator_id TEXT NOT NULL REFERENCES intel_creators(id) ON DELETE CASCADE, date TEXT NOT NULL, followers INTEGER NOT NULL, PRIMARY KEY (creator_id, date));
+   CREATE TABLE intel_posts (
+     creator_id TEXT NOT NULL REFERENCES intel_creators(id) ON DELETE CASCADE, remote_id TEXT NOT NULL, url TEXT, title TEXT NOT NULL, at INTEGER NOT NULL, format TEXT NOT NULL, seconds INTEGER, thumb TEXT, metrics TEXT NOT NULL, checked_at INTEGER NOT NULL, PRIMARY KEY (creator_id, remote_id));
+   CREATE TABLE intel_post_points (creator_id TEXT NOT NULL, remote_id TEXT NOT NULL, at INTEGER NOT NULL, views INTEGER NOT NULL, PRIMARY KEY (creator_id, remote_id, at), FOREIGN KEY (creator_id, remote_id) REFERENCES intel_posts(creator_id, remote_id) ON DELETE CASCADE) WITHOUT ROWID;
+   CREATE TABLE intel_history (user_id TEXT NOT NULL REFERENCES users(id), key TEXT NOT NULL, term TEXT NOT NULL, project TEXT, title TEXT, langs TEXT NOT NULL DEFAULT '[]', days TEXT NOT NULL DEFAULT '[]', read_at INTEGER NOT NULL, error TEXT, PRIMARY KEY (user_id, key));
+   CREATE TABLE intel_forecasts (user_id TEXT NOT NULL REFERENCES users(id), key TEXT NOT NULL, made TEXT NOT NULL, target TEXT NOT NULL, value REAL NOT NULL, low REAL NOT NULL, high REAL NOT NULL, was REAL NOT NULL, actual REAL, PRIMARY KEY (user_id, key, target));
+   CREATE TABLE intel_ideas (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), channel_id TEXT NOT NULL REFERENCES intel_channels(id) ON DELETE CASCADE, stage TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, post_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+   CREATE INDEX intel_ideas_user ON intel_ideas(user_id, updated_at);
+   CREATE TABLE intel_agents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), channel_id TEXT NOT NULL REFERENCES intel_channels(id) ON DELETE CASCADE, data TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, next_at INTEGER, last_at INTEGER, last_result TEXT);
+   CREATE TABLE intel_alerts (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), key TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, UNIQUE (user_id, key));
+   CREATE TABLE intel_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), channel_id TEXT NOT NULL REFERENCES intel_channels(id) ON DELETE CASCADE, kind TEXT NOT NULL, date TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (channel_id, kind, date));
+   CREATE TABLE intel_usage (user_id TEXT NOT NULL, day TEXT NOT NULL, provider TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, units INTEGER NOT NULL DEFAULT 0, tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day, provider));
+   CREATE TABLE intel_ai (id TEXT PRIMARY KEY, name TEXT NOT NULL, base TEXT NOT NULL, model TEXT NOT NULL, secret TEXT, price_in REAL NOT NULL, price_out REAL NOT NULL, position INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, error TEXT);
+   CREATE TABLE intel_prefs (user_id TEXT PRIMARY KEY REFERENCES users(id), data TEXT NOT NULL);`,
 ];
 
 export function openDb(file: string): DB {

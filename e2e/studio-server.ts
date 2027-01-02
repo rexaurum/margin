@@ -46,13 +46,30 @@ const answer = (u: URL, m: string, body: any): { status?: number; json?: any; he
 const db = openDb(path.join(dir, 'margin.db'));
 // every platform's sign-in page is ours, and says yes
 const apis = Object.fromEntries(Object.entries(APIS).map(([k, a]) => [k, { ...a, ...(a.authorize ? { authorize: (o: any) => a.authorize!(o).replace(/^https:\/\/[^?]+/, 'http://localhost:8787/api/test/yes') } : {}) }]));
-const social = createSocial(db, { dataDir: dir, mediaMb: 60, apis: apis as any, fetch: async (url, init) => {
+// Research reads these instead of the internet; /api/test/later moves its clock
+let skew = 0, hot = 2000, blind = false;
+const clock = () => Date.now() + skew, rss = (l: string[], host: string) => `<rss><channel>${l.map((t, i) => `<item><title>${t}</title><link>https://${host}/${i}</link><pubDate>${new Date(clock() - (i + 1) * H).toUTCString()}</pubDate></item>`).join('')}</channel></rss>`;
+const read = async (u: string) => {
+  const x = new URL(u), h = x.hostname, ph = u.includes('PH');
+  if (blind) throw new Error('gone');
+  if (h === 'trends.google.com') return `<rss><channel>${(ph ? [['rice price', hot, 'Rice price rises before the holidays'], ['sinulog 2027', 5000, 'Cebu prepares for Sinulog 2027'], ['wizards vs spurs', 20000, 'Spurs beat Wizards'], ['magkano ang sibuyas', 1000, 'Onion price falls in Nueva Ecija']] : [['minimum wage 2027', 2000, 'Minimum wage rises for 2027'], ['ashes test', 50000, 'Ashes test begins']]).map(([t, n, r]) => `<item><title>${t}</title><ht:approx_traffic>${n}+</ht:approx_traffic><pubDate>${new Date(clock() - 2 * H).toUTCString()}</pubDate><ht:news_item><ht:news_item_title>${r}</ht:news_item_title><ht:news_item_url>https://news.example/${encodeURIComponent(String(t))}</ht:news_item_url><ht:news_item_source>Example News</ht:news_item_source></ht:news_item></item>`).join('')}</channel></rss>`;
+  if (u.includes('top-per-country')) return JSON.stringify({ items: [{ articles: [{ article: 'Typhoon_Tino', project: 'en.wikipedia', views_ceil: 8200 }, { article: 'José_Rizal', project: 'en.wikipedia', views_ceil: 3100 }] }] });
+  if (h === 'wikimedia.org') return JSON.stringify({ items: Array.from({ length: 400 }, (_, i) => { const d = new Date(clock() - (400 - i) * 24 * H), left = 399 - i; return { timestamp: d.toISOString().slice(0, 10).replace(/-/g, '') + '00', views: Math.round(600 + d.getUTCDay() * 25 + ((i * 37) % 60) + (left > 345 && left < 356 ? 3200 : 0)) }; }) });
+  if (h.endsWith('wikipedia.org')) { const q = x.searchParams.get('gsrsearch')!; return JSON.stringify({ query: { pages: [{ title: q[0].toUpperCase() + q.slice(1), index: 1, langlinks: [{ lang: 'es' }] }] } }); }
+  if (h === 'public.api.bsky.app') return JSON.stringify({ trends: [{ displayName: 'Typhoon season', postCount: 420, category: 'news', startedAt: new Date(clock() - 5 * H).toISOString(), link: '/x' }] });
+  if (h === 'mastodon.social') return JSON.stringify([{ name: 'FotoFriday', url: 'https://mastodon.social/tags/x', history: [{ uses: '80' }, { uses: '60' }] }]);
+  if (h === 'hn.algolia.com') return JSON.stringify({ hits: [] });
+  if (h === 'www.sbs.com.au') { const e: any = new Error('The site answered with error 503.'); throw e; }
+  return rss(ph || /rappler|gma|philstar|inquirer/.test(h) ? ['Rice price rises before the holidays, farmers say', 'Two killed in bus crash on province road', 'Senate opens session'] : ['Minimum wage rises for 2027', 'Beach crowds'], h);
+};
+const social = createSocial(db, { dataDir: dir, mediaMb: 60, now: clock, read, apis: apis as any, fetch: async (url, init) => {
   const u = new URL(url); let body: any = init.body; if (typeof body === 'string') try { body = JSON.parse(body); } catch { body = Object.fromEntries(new URLSearchParams(body)); } else if (body instanceof Blob) body = { bytes: (await body.arrayBuffer()).byteLength };
   if (init.method !== 'GET') sent.push({ host: u.hostname, path: u.pathname, body });
   const a = answer(u, init.method!, body); return new Response(JSON.stringify(a.json ?? {}), { status: a.status || 200, headers: a.headers });
 } });
 const outer = express(), app = outer;
 app.get('/api/test/yes', (q, r) => r.redirect(`${q.query.redirect_uri}?code=CODE&state=${q.query.state}`));
+app.post('/api/test/later', async (q, r) => { const until = skew + Number(q.query.minutes || 0) * 60_000; if (q.query.hot) hot = Number(q.query.hot); while (skew < until) { skew = Math.min(until, skew + 30 * 60_000); for (let i = 0; i < 4; i++) await social.intel.drain(40); } for (let i = 0; i < 30; i++) { await social.intel.drain(40); skew += 50_000; } r.json({}); });
 app.get('/api/test/sent', (_q, r) => r.json(sent)); app.post('/api/test/lose', (_q, r) => { lose = true; r.json({}); });
 app.post('/api/test/stats', async (_q, r) => { db.prepare('UPDATE social_accounts SET stats_at=0').run(); for (let i = 0; i < 6; i++) await social.stats.tick(); for (const a of db.prepare('SELECT id, followers FROM social_accounts WHERE followers IS NOT NULL').all() as any[]) for (let i = 1; i < 28; i++) db.prepare('INSERT OR REPLACE INTO social_followers VALUES (?,?,?)').run(a.id, new Date(now - i * 24 * H).toISOString().slice(0, 10), Math.round(a.followers - i * 6 - (i % 4) * 3)); r.json({}); });
 app.use(createApp({ db, social, webDir: path.resolve('web/dist') }));

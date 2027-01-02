@@ -22,7 +22,7 @@ const ytExplain: Explain = (r: Reply) => {
   if (why === 'youtubeSignupRequired') return new SocialError('refused', 'That Google account has no YouTube channel yet.');
   return null;
 };
-const yt = async (c: Ctx, path: string, token: string, q: Record<string, any>) => good(await c.http(`${YT}/${path}`, { token, query: q }), ytExplain).data;
+export const yt = async (c: Ctx, path: string, token: string, q: Record<string, any>) => good(await c.http(`${YT}/${path}`, { token, query: q }), ytExplain).data;
 const google = async (c: Ctx, form: Record<string, string>): Promise<Tokens> => {
   const d = good(await c.http('https://oauth2.googleapis.com/token', { form }), ytExplain).data;
   return { access: d.access_token, refresh: d.refresh_token, expiresAt: c.now() + (n(d.expires_in) || 3600) * 1000, refreshExpiresAt: n(d.refresh_token_expires_in) ? c.now() + n(d.refresh_token_expires_in)! * 1000 : undefined, scopes: d.scope ? String(d.scope).split(' ').map((s) => s.replace('https://www.googleapis.com/auth/', '')) : undefined };

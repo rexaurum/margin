@@ -14,6 +14,7 @@ import { eventsBetween } from './calendar';
 import { bearer, userForToken, type User } from './auth';
 import type { Social } from './social';
 import { socialTools } from './social/mcp';
+import { intelTools } from './intel/mcp';
 
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
 const fail = (s: string) => ({ content: [{ type: 'text' as const, text: s }], isError: true });
@@ -38,7 +39,7 @@ function fmtTask(t: Task, projects: Map<string, Project>, today: string): string
 
 export function buildMcpServer(db: DB, user: User, baseUrl: string, social?: Social): McpServer {
   const server = new McpServer({ name: 'margin', version: '0.1.0' }, {
-    instructions: 'Margin is the user\'s task and notes app. Use list_tasks view=today for "what should I do today". Prefer add_task with natural `text` (e.g. "Call Ana tomorrow 3pm #Work p2"). Tasks created from notes link back to their source line. Destructive changes go to Trash and can be restored in the app. Social Studio posts can only be saved as drafts here: the user reviews, schedules and publishes them in Margin.',
+    instructions: 'Margin is the user\'s task and notes app. Use list_tasks view=today for "what should I do today". Prefer add_task with natural `text` (e.g. "Call Ana tomorrow 3pm #Work p2"). Tasks created from notes link back to their source line. Destructive changes go to Trash and can be restored in the app. Social Studio posts can only be saved as drafts here: the user reviews, schedules and publishes them in Margin. For what to make next, read content_research, then save full briefs with save_content_idea.',
   });
   const run = (ops: Op[]) => {
     const r = applyWithRules(db, user.id, ops, user.tz);
@@ -471,7 +472,7 @@ export function buildMcpServer(db: DB, user: User, baseUrl: string, social?: Soc
     return text(`Created ${items.length} linked task(s)${skipped ? `; ${skipped} already linked` : ''}:\n${preview}`);
   });
 
-  if (social) socialTools(server, social, user, baseUrl);
+  if (social) { socialTools(server, social, user, baseUrl); intelTools(server, social.intel, user, baseUrl); }
   return server;
 }
 

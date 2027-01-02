@@ -18,7 +18,7 @@ const SHAPES: Record<AiTask, { ask: string; schema: object }> = {
   plan: { ask: 'Plan 7 posts for the next 14 days. Use the times that did well if any are given. Build on the posts that did best and avoid the days already taken. Dates as YYYY-MM-DD, times as HH:MM, 24-hour, in the person’s time zone.', schema: obj({ plan: list(obj({ date: str, time: str, idea: str, caption: str, why: str })) }) },
 };
 
-export async function askAi(http: Http, key: { id: string; secret: string }, o: { task: AiTask; content: SocialContent; accounts: SocialAccount[]; items: SocialItem[]; mediaNames: string[]; hint: string; today: string; tz: string; taken: string[] }): Promise<AiAnswer> {
+export async function askAi(http: Http, key: { id: string; secret: string }, o: { task: AiTask; content: SocialContent; accounts: SocialAccount[]; items: SocialItem[]; mediaNames: string[]; hint: string; today: string; tz: string; taken: string[]; /** what it used, for the spending page */ used?: (tokensIn: number, tokensOut: number) => void }): Promise<AiAnswer> {
   const shape = SHAPES[o.task], best = topItems(o.items, 5).map((x) => `- ${x.item.text.replace(/\s+/g, ' ').slice(0, 160)}${x.lift ? ` (${x.lift.toFixed(1)}x usual)` : ''}`), times = bestTimes(o.items, o.tz).ideas.map(describeSlot), tags = bestTags(o.items, 8).map((t) => t.tag);
   const facts = [
     `Today is ${o.today} in ${o.tz}.`,
@@ -38,6 +38,7 @@ export async function askAi(http: Http, key: { id: string; secret: string }, o: 
     },
   });
   const d = good(r, (x) => (x.status === 401 || x.status === 403 ? new SocialError('refused', 'Anthropic didn’t accept the key. Check it in Accounts → Writing help.') : x.status === 529 ? new SocialError('busy', 'Claude is busy. Try again in a minute.') : null)).data;
+  o.used?.(Number(d.usage?.input_tokens) || 0, Number(d.usage?.output_tokens) || 0);
   const a = d.content?.find((x: any) => x.type === 'tool_use')?.input as AiAnswer | undefined;
   if (!a) throw new SocialError('busy', 'No suggestions came back. Try again.');
   if (a.platforms) a.platforms = a.platforms.filter((p) => o.accounts.some((x) => x.id === p.accountId));

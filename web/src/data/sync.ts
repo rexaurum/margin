@@ -169,6 +169,7 @@ export async function signOut(keepData: boolean) {
   try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* offline is fine */ }
   localStorage.removeItem('margin.token');
   localStorage.removeItem('margin.email');
+  localStorage.removeItem('margin.research'); // the copy for reading offline
   if (!keepData) { await wipeLocal(); localStorage.removeItem('margin.owner'); }
   set({ message: undefined, state: 'local', email: undefined });
 }
